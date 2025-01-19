@@ -1,11 +1,19 @@
 use serde::{de::Expected, Deserialize};
 use serde_derive::{Deserialize, Serialize};
-use std::str::FromStr;
+use std::{collections::HashMap, str::FromStr};
 
 #[derive(Deserialize)]
 struct Top {
     name: String,
     xbar: Vec<XBar>,
+    #[serde(rename = "interrupt")]
+    interrupts: Vec<Interrupt>,
+}
+
+#[derive(Clone, Deserialize)]
+struct Interrupt {
+    name: String,
+    module_name: String,
 }
 
 #[derive(Deserialize)]
@@ -38,7 +46,8 @@ fn deserialize_hex_u32<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D:
 
 #[derive(Deserialize)]
 struct AddrRange {
-    base_addrs: BaseAddr,
+    #[serde(deserialize_with = "deserialize_hex_u32")]
+    base_addr: u32,
 
     #[serde(deserialize_with = "deserialize_hex_u32")]
     size_byte: u32,
@@ -50,19 +59,122 @@ struct BaseAddr {
     hart: u32,
 }
 
+struct Peripheral {
+    mmio_range: std::ops::Range<u64>,
+
+}
+
+fn camel_case(name: &str) -> String {
+    let mut result = String::new();
+    let mut capitalize = false;
+    for ch in name.chars() {
+        if ch == '_' {
+            capitalize = true;
+            continue;
+        }
+        if capitalize {
+            capitalize = false;
+            result.push(ch.to_ascii_uppercase());
+        } else {
+            result.push(ch);
+        }
+    }
+    result
+}
+
+fn name_to_8cc(name: &str) -> String {
+    let name = match name {
+        "rv_dm.regs" => "debugReg",
+        "rv_dm.mem" => "debugMem",
+        "flash_ctrl.core" => "flashCtl",
+        "flash_ctrl.prim" => "flashPrm",
+        "flash_ctrl.mem" => "flashMem",
+        "otp_ctrl.core" => "otpCtrl",
+        "optp_ctrl.prim" => "otpCtrlP",
+        "entropy_src" => "entropy",
+        "rv_core_ibex.cfg" => "ibexCfg",
+        "sram_ctrl_main.ram" => "sram",
+        "sram_ctrl_main.regs" => "sramRegs",
+        "sram_ctrl_ret_aon.regs" => "sramAonR",
+        "sram_ctrl_ret_aon.ram" => "sramAon",
+        "alert_handler" => "alertHan",
+        "rom_ctrl.rom" => "rom",
+        "rom_ctrl.regs" => "romCtrl",
+        s => s,
+    };
+    let name = name.trim_end_matches("_aon");
+    let mut name = name.replace(".", "_");
+    let mut name = name.replace("device", "dev");
+    let mut name = name.replace("_aon_", "_");
+    if name.ends_with("_prim") {
+        name = format!("{}_p", &name[..name.len() - 5]);
+    }
+    if name.ends_with("_regs") {
+        name = format!("{}_r", &name[..name.len() - 5]);
+    }
+
+    if name.len() > 8 {
+        name = name.trim_end_matches("_ctrl").into();
+    }
+    name = camel_case(&name);
+    if name.len() <= 8 {
+        return format!("{name:<8}");
+    }
+    format!("???{name}")
+}
+
 fn main() {
     let args: Vec<_> = std::env::args_os().collect();
     let hjson = std::fs::read_to_string(&args[1]).unwrap();
     let top: Top = serde_hjson::from_str(&hjson).unwrap();
-    for xbar in &top.xbar {
-        println!("xbar {}", xbar.name);
-        for node in &xbar.nodes {
-            println!("  node {} ({})", node.name, node.ty);
-            for arange in &node.addr_ranges {
-                let start = arange.base_addrs.hart;
-                println!("    arange {:#x} {:#x}", start, start + arange.size_byte)
 
+    let mut nodes = vec![];
+    let mut node_interrupts = HashMap::<String, Vec<Interrupt>>::new();
+
+    for xbar in &top.xbar {
+        for node in &xbar.nodes {
+            if node.ty != "device" || node.name == "peri" {
+                continue;
             }
+            nodes.push(node);
         }
     }
+    for (index, interrupt) in top.interrupts.iter().enumerate() {
+        node_interrupts.entry(interrupt.module_name.clone()).or_default().push(interrupt.clone());
+        println!("mutask_irq(");
+        println!("    name = {:?},", format!("irq_{}", interrupt.name));
+        println!("    index = {:?},", index + 1);
+        println!(")");
+    }
+
+    for node in &nodes {
+        for arange in &node.addr_ranges {
+            let start = arange.base_addr;
+            println!("mutask_peripheral(");
+            println!("    name = {:?}", node.name.replace(".", "_"));
+            println!("    id = {:?},", name_to_8cc(&node.name));
+            println!("    mmio_start_addr = {:#x}", start);
+            println!("    mmio_end_addr = {:#x}  # {} bytes", start + arange.size_byte, arange.size_byte);
+            if let Some(interrupts) = node_interrupts.get(&node.name) {
+                println!("    interrupts = [");
+                for interrupt in interrupts {
+                    println!("        {:?}", format!(":irq_{}", interrupt.name));
+                }
+                println!("    ],");
+            }
+            println!(")");
+        }
+    }
+    println!("mutask_chip(");
+    println!("    peripherals = [");
+    for node in nodes {
+        println!("        {:?}", format!(":{}", node.name));
+    }
+    println!("    ],");
+    println!("    irqs = [");
+    for interrupt in &top.interrupts {
+        println!("        {:?},", format!(":{}", interrupt.name.replace(".", "_")));
+    }
+    println!("    ],");
+    println!(")");
 }
