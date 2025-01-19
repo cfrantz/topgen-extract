@@ -168,7 +168,7 @@ fn main() {
     println!("mutask_chip(");
     println!("    peripherals = [");
     for node in nodes {
-        println!("        {:?}", format!(":{}", node.name));
+        println!("        {:?},", format!(":{}", node.name.replace(".", "_")));
     }
     println!("    ],");
     println!("    irqs = [");
