@@ -1,6 +1,8 @@
 use serde::{de::Expected, Deserialize};
 use serde_derive::{Deserialize, Serialize};
-use std::{collections::HashMap, str::FromStr};
+use std::{collections::HashMap, path::Path, str::FromStr};
+
+mod ip;
 
 #[derive(Deserialize)]
 struct Top {
@@ -123,9 +125,8 @@ fn name_to_8cc(name: &str) -> String {
     format!("???{name}")
 }
 
-fn main() {
-    let args: Vec<_> = std::env::args_os().collect();
-    let hjson = std::fs::read_to_string(&args[1]).unwrap();
+fn chip_to_bazel(hjson_path: &Path) {
+    let hjson = std::fs::read_to_string(&hjson_path).unwrap();
     let top: Top = serde_hjson::from_str(&hjson).unwrap();
 
     let mut nodes = vec![];
@@ -151,14 +152,14 @@ fn main() {
         for arange in &node.addr_ranges {
             let start = arange.base_addr;
             println!("mutask_peripheral(");
-            println!("    name = {:?}", node.name.replace(".", "_"));
+            println!("    name = {:?},", node.name.replace(".", "_"));
             println!("    id = {:?},", name_to_8cc(&node.name));
-            println!("    mmio_start_addr = {:#x}", start);
-            println!("    mmio_end_addr = {:#x}  # {} bytes", start + arange.size_byte, arange.size_byte);
+            println!("    mmio_start_addr = {:#x},", start);
+            println!("    mmio_end_addr = {:#x},  # {} bytes", start + arange.size_byte, arange.size_byte);
             if let Some(interrupts) = node_interrupts.get(&node.name) {
-                println!("    interrupts = [");
+                println!("    irqs = [");
                 for interrupt in interrupts {
-                    println!("        {:?}", format!(":irq_{}", interrupt.name));
+                    println!("        {:?},", format!(":irq_{}", interrupt.name));
                 }
                 println!("    ],");
             }
@@ -173,8 +174,24 @@ fn main() {
     println!("    ],");
     println!("    irqs = [");
     for interrupt in &top.interrupts {
-        println!("        {:?},", format!(":{}", interrupt.name.replace(".", "_")));
+        println!("        {:?},", format!(":irq_{}", interrupt.name.replace(".", "_")));
     }
     println!("    ],");
     println!(")");
+}
+
+fn build_ureg(hjson_path: &Path) {
+    let hjson = std::fs::read_to_string(&hjson_path).unwrap();
+    let ip: ip::Ip = serde_hjson::from_str(&hjson).unwrap();
+    println!("{ip:#?}");
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    let action = &args[1];
+    match action.as_str() {
+        "chip_to_bazel" => chip_to_bazel(&Path::new(&args[2])),
+        "build_ureg" => build_ureg(&Path::new(&args[2])),
+        unknown => panic!("Unrecognized action {unknown:?}"),
+    }
 }

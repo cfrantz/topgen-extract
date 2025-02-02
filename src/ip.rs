@@ -1,0 +1,130 @@
+use std::{fmt::Display, str::FromStr};
+
+use serde_derive::Deserialize;
+
+mod serde_str {
+    use std::fmt::Display;
+    use std::str::FromStr;
+
+    use super::*;
+    use serde::de::{Error, Unexpected};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer, T: Display>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&value.to_string())
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(deserializer: D) -> Result<T, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        match T::from_str(&s) {
+            Ok(val) => Ok(val),
+            Err(e) => Err(D::Error::custom(e)),
+        }
+    }
+}
+
+mod serde_str_opt {
+    use std::fmt::Display;
+    use std::str::FromStr;
+
+    use super::*;
+    use serde::de::{Error, Unexpected};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer, T: Display>(value: &Option<T>, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(value) = value {
+            serializer.collect_str(&value.to_string())
+        } else {
+            serializer.serialize_none()
+        }
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(deserializer: D) -> Result<Option<T>, D::Error> {
+        let s = Option::<String>::deserialize(deserializer)?;
+        let Some(s) = s else {
+            return Ok(None);
+        };
+
+        match T::from_str(&s) {
+            Ok(val) => Ok(Some(val)),
+            Err(e) => Err(D::Error::custom(e)),
+        }
+    }
+}
+
+
+#[derive(Clone, Copy, Deserialize, Debug)]
+pub enum SwAccess {
+    Ro,
+    Rw,
+    Wo,
+    Rw0c,
+    Rw0s,
+    Rw1c,
+    Rw1s,
+}
+impl Display for SwAccess {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match *self {
+            SwAccess::Ro => "ro",
+            SwAccess::Rw => "rw",
+            SwAccess::Wo => "ro",
+            SwAccess::Rw0c => "rw0c",
+            SwAccess::Rw0s => "rw0s",
+            SwAccess::Rw1c => "rw1c",
+            SwAccess::Rw1s => "rw1s",
+        })
+    }
+}
+impl FromStr for SwAccess {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "ro" => Ok(Self::Ro),
+            "rw" => Ok(Self::Rw),
+            "wo" => Ok(Self::Wo),
+            "rw0c" => Ok(Self::Rw0c),
+            "rw0s" => Ok(Self::Rw0s),
+            "rw1c" => Ok(Self::Rw1c),
+            "rw1s" => Ok(Self::Rw1s),
+            other => Err(format!("Unknown SwAccess {other:?}")),
+        }
+    }
+}
+
+#[derive(Deserialize, Debug)]
+pub struct Ip {
+    name: String,
+    #[serde(with = "serde_str")]
+    regwidth: u32,
+    registers: Vec<Register>,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct Register {
+    name: String,
+    desc: String,
+    #[serde(with = "serde_str")]
+    swaccess: SwAccess,
+    fields: Vec<RegisterField>,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct RegisterField {
+    bits: String,
+    #[serde(default, with = "serde_str_opt")]
+    swaccess: Option<SwAccess>,
+    #[serde(default)]
+    name: String,
+    #[serde(default, rename = "enum")]
+    enums: Vec<EnumValue>,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct EnumValue {
+    #[serde(with = "serde_str")]
+    value: u32,
+    #[serde(default)]
+    name: String,
+    desc: String,
+
+}
