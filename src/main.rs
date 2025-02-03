@@ -1,6 +1,7 @@
+use ip::SwAccess;
 use serde::{de::Expected, Deserialize};
 use serde_derive::{Deserialize, Serialize};
-use ureg_schema::RegisterBlock;
+use ureg_schema::{FieldType, RegisterBlock};
 use std::{collections::HashMap, path::Path, rc::Rc, str::FromStr};
 
 mod ip;
@@ -182,9 +183,80 @@ fn chip_to_bazel(hjson_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn field_ty(access: SwAccess) -> ureg_schema::FieldType {
+    use ureg_schema::FieldType;
+
+    match access {
+        SwAccess::Ro => FieldType::RO,
+        SwAccess::Rw => FieldType::RW,
+        SwAccess::Wo => FieldType::RO,
+        SwAccess::Rw0c => FieldType::W0C,
+        SwAccess::Rw0s => FieldType::W0S,
+        SwAccess::Rw1c => FieldType::W1C,
+        SwAccess::Rw1s => FieldType::W1S,
+    }
+}
+
+fn enum_ty(e: &[ip::EnumValue]) -> Option<Rc<ureg_schema::Enum>> {
+    if e.len() == 0 {
+        return None;
+    }
+    Some(Rc::new(ureg_schema::Enum {
+        name: None,
+        variants: e.iter().map(|val| {
+            ureg_schema::EnumVariant {
+                name: val.name.clone(),
+                value: val.value,
+                // TODO: Add desc
+            }
+        }).collect(),
+        bit_width: 0,
+    }))
+}
+
+fn parse_bitrange(s: &str) -> anyhow::Result<(u8, u8)> {
+    if let Some((start, end)) = s.split_once(':') {
+        return Ok((u8::from_str(start)?, u8::from_str(end)?));
+    };
+    let val = u8::from_str(s)?;
+    return Ok((val, val))
+}
+
+fn convert_reg_ty(reg: &ip::Register, offset: u64) -> anyhow::Result<ureg_schema::RegisterType> {
+    let mut fields = vec![];
+    for field in &reg.fields {
+        let range = parse_bitrange(&field.bits)?;
+        fields.push(ureg_schema::RegisterField{
+            name: field.name.clone(),
+            ty: field_ty(field.swaccess),
+            default_val: field.resval.as_num(),
+            comment: field.desc.clone(),
+            enum_type: enum_ty(&field.enums),
+            position: range.0,
+            width: range.1 - range.0 + 1,
+        })
+    }
+
+    Ok(ureg_schema::RegisterType{
+        name: None,
+        width: ureg_schema::RegisterWidth::_32,
+        fields: fields,
+    })
+}
+
 fn build_ureg(hjson_path: &Path) -> anyhow::Result<()> {
     let hjson = std::fs::read_to_string(&hjson_path)?;
     let ip: ip::Ip = serde_json::from_str(&hjson)?;
+
+    for reg in &ip.registers {
+        match reg {
+            ip::RegisterCmd::MultiReg { multireg } => {
+
+            },
+            ip::RegisterCmd::Reserved { reserved } => todo!(),
+            ip::RegisterCmd::Single(register) => todo!(),
+        }
+    }
     println!("{ip:#?}");
     /*
     let block = RegisterBlock{

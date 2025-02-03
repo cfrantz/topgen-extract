@@ -152,7 +152,7 @@ pub struct Register {
     pub shadowed: bool,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Clone)]
 #[serde(untagged)]
 pub enum ResVal {
     Bool(
@@ -165,13 +165,24 @@ pub enum ResVal {
     ),
     Other(String),
 }
+impl ResVal {
+    pub fn as_num(&self) -> u64 {
+        match self {
+            ResVal::Bool(val) => u64::from(*val),
+            ResVal::Int(val) => *val,
+            ResVal::Other(_) => 0,
+        }
+    }
+}
 
 #[derive(Deserialize, Debug)]
 pub struct RegisterField {
     pub bits: String,
+    #[serde(default)]
+    pub desc: String,
     pub name: String,
-    #[serde(with = "serde_str_opt")]
-    pub swaccess: Option<SwAccess>,
+    #[serde(with = "serde_str")]
+    pub swaccess: SwAccess,
     #[serde(default, rename = "enum")]
     pub enums: Vec<EnumValue>,
     pub resval: ResVal,
