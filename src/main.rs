@@ -1,6 +1,7 @@
 use serde::{de::Expected, Deserialize};
 use serde_derive::{Deserialize, Serialize};
-use std::{collections::HashMap, path::Path, str::FromStr};
+use ureg_schema::RegisterBlock;
+use std::{collections::HashMap, path::Path, rc::Rc, str::FromStr};
 
 mod ip;
 
@@ -125,9 +126,9 @@ fn name_to_8cc(name: &str) -> String {
     format!("???{name}")
 }
 
-fn chip_to_bazel(hjson_path: &Path) {
-    let hjson = std::fs::read_to_string(&hjson_path).unwrap();
-    let top: Top = serde_hjson::from_str(&hjson).unwrap();
+fn chip_to_bazel(hjson_path: &Path) -> anyhow::Result<()> {
+    let hjson = std::fs::read_to_string(&hjson_path)?;
+    let top: Top = serde_hjson::from_str(&hjson)?;
 
     let mut nodes = vec![];
     let mut node_interrupts = HashMap::<String, Vec<Interrupt>>::new();
@@ -178,20 +179,35 @@ fn chip_to_bazel(hjson_path: &Path) {
     }
     println!("    ],");
     println!(")");
+    Ok(())
 }
 
-fn build_ureg(hjson_path: &Path) {
-    let hjson = std::fs::read_to_string(&hjson_path).unwrap();
-    let ip: ip::Ip = serde_hjson::from_str(&hjson).unwrap();
+fn build_ureg(hjson_path: &Path) -> anyhow::Result<()> {
+    let hjson = std::fs::read_to_string(&hjson_path)?;
+    let ip: ip::Ip = serde_json::from_str(&hjson)?;
     println!("{ip:#?}");
+    /*
+    let block = RegisterBlock{
+        name: ip.name,
+        registers: ip.registers.iter().map(|reg| {
+
+        }).collect(),
+        ..Default::default()
+    } */
+
+   return Ok(())
 }
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let action = &args[1];
-    match action.as_str() {
+    let result = match action.as_str() {
         "chip_to_bazel" => chip_to_bazel(&Path::new(&args[2])),
         "build_ureg" => build_ureg(&Path::new(&args[2])),
         unknown => panic!("Unrecognized action {unknown:?}"),
+    };
+    match result {
+        Ok(()) => {},
+        Err(e) => println!("{e:#}"),
     }
 }

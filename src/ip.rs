@@ -22,6 +22,26 @@ mod serde_str {
     }
 }
 
+mod serde_str_lower {
+    use std::fmt::Display;
+    use std::str::FromStr;
+
+    use super::*;
+    use serde::de::{Error, Unexpected};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer, T: Display>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&value.to_string())
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(deserializer: D) -> Result<T, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        match T::from_str(&s.to_lowercase()) {
+            Ok(val) => Ok(val),
+            Err(e) => Err(D::Error::custom(e)),
+        }
+    }
+}
+
 mod serde_str_opt {
     use std::fmt::Display;
     use std::str::FromStr;
@@ -93,38 +113,75 @@ impl FromStr for SwAccess {
 
 #[derive(Deserialize, Debug)]
 pub struct Ip {
-    name: String,
+    pub name: String,
+    pub regwidth: u32,
+    pub registers: Vec<RegisterCmd>,
+}
+
+
+#[derive(Deserialize, Debug)]
+#[serde(untagged)]
+pub enum RegisterCmd {
+    MultiReg{
+        multireg: MultiReg,
+    },
+    Reserved{reserved: usize},
+    Single(Register),
+}
+
+#[derive(Deserialize, Debug)]
+pub struct MultiReg {
     #[serde(with = "serde_str")]
-    regwidth: u32,
-    registers: Vec<Register>,
+    pub count: usize,
+    #[serde(flatten)]
+    pub register: Register,
 }
 
 #[derive(Deserialize, Debug)]
 pub struct Register {
-    name: String,
-    desc: String,
-    #[serde(with = "serde_str")]
-    swaccess: SwAccess,
-    fields: Vec<RegisterField>,
+    pub name: String,
+    pub desc: String,
+    pub fields: Vec<RegisterField>,
+    #[serde(with = "serde_str_lower")]
+    pub hwext: bool,
+    #[serde(with = "serde_str_lower")]
+    pub hwqe: bool,
+    #[serde(with = "serde_str_lower")]
+    pub hwre: bool,
+    #[serde(with = "serde_str_lower")]
+    pub shadowed: bool,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(untagged)]
+pub enum ResVal {
+    Bool(
+        #[serde(with = "serde_str_lower")]
+        bool
+    ),
+    Int(
+        #[serde(with = "serde_str")]
+        u64
+    ),
+    Other(String),
 }
 
 #[derive(Deserialize, Debug)]
 pub struct RegisterField {
-    bits: String,
-    #[serde(default, with = "serde_str_opt")]
-    swaccess: Option<SwAccess>,
-    #[serde(default)]
-    name: String,
+    pub bits: String,
+    pub name: String,
+    #[serde(with = "serde_str_opt")]
+    pub swaccess: Option<SwAccess>,
     #[serde(default, rename = "enum")]
-    enums: Vec<EnumValue>,
+    pub enums: Vec<EnumValue>,
+    pub resval: ResVal,
 }
 
 #[derive(Deserialize, Debug)]
 pub struct EnumValue {
     #[serde(with = "serde_str")]
-    value: u32,
+    pub value: u32,
     #[serde(default)]
-    name: String,
-    desc: String,
-
+    pub name: String,
+    pub desc: String,
 }
