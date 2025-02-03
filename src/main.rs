@@ -233,7 +233,7 @@ fn convert_reg_ty(reg: &ip::Register, offset: u64) -> anyhow::Result<ureg_schema
             comment: field.desc.clone(),
             enum_type: enum_ty(&field.enums),
             position: range.0,
-            width: range.1 - range.0 + 1,
+            width: range.0 - range.1 + 1,
         })
     }
 
@@ -248,25 +248,43 @@ fn build_ureg(hjson_path: &Path) -> anyhow::Result<()> {
     let hjson = std::fs::read_to_string(&hjson_path)?;
     let ip: ip::Ip = serde_json::from_str(&hjson)?;
 
+    let mut registers = vec![];
+    let mut offset = 0;
     for reg in &ip.registers {
         match reg {
             ip::RegisterCmd::MultiReg { multireg } => {
-
+                let ty = convert_reg_ty(&multireg.register, offset)?;
+                registers.push(Rc::new(ureg_schema::Register{
+                    name: multireg.register.name.clone(),
+                    default_val: 0, // FIXME?
+                    comment: multireg.register.desc.clone(),
+                    offset,
+                    array_dimensions: vec![multireg.count],
+                    ty: Rc::new(ty),
+                }));
+                offset += 4 * multireg.count;
             },
-            ip::RegisterCmd::Reserved { reserved } => todo!(),
-            ip::RegisterCmd::Single(register) => todo!(),
+            ip::RegisterCmd::Reserved { reserved } => offset += reserved * 4,
+            ip::RegisterCmd::Single(register) => {
+                let ty = convert_reg_ty(register, offset)?;
+                registers.push(Rc::new(ureg_schema::Register{
+                    name: register.name.clone(),
+                    default_val: 0, // FIXME?
+                    comment: register.desc.clone(),
+                    offset,
+                    array_dimensions: vec![],
+                    ty: Rc::new(ty),
+                }));
+                offset += 4;
+            },
         }
     }
-    println!("{ip:#?}");
-    /*
     let block = RegisterBlock{
-        name: ip.name,
-        registers: ip.registers.iter().map(|reg| {
-
-        }).collect(),
+        name: ip.name.clone(),
+        registers,
         ..Default::default()
-    } */
-
+    };
+    println!("{block:#?}");
    return Ok(())
 }
 

@@ -125,14 +125,14 @@ pub enum RegisterCmd {
     MultiReg{
         multireg: MultiReg,
     },
-    Reserved{reserved: usize},
+    Reserved{reserved: u64},
     Single(Register),
 }
 
 #[derive(Deserialize, Debug)]
 pub struct MultiReg {
     #[serde(with = "serde_str")]
-    pub count: usize,
+    pub count: u64,
     #[serde(flatten)]
     pub register: Register,
 }
