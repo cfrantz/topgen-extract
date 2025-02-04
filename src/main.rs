@@ -324,27 +324,27 @@ fn ip_json_to_ureg_block(hjson: &str) -> anyhow::Result<RegisterBlock> {
                 },
                 ip::RegisterCmd::Reserved { reserved } => offset += reserved * 4,
                 ip::RegisterCmd::Window{window} => {
-                    //registers.push(Rc::new(ureg_schema::Register{
-                    //    name: window.name.clone(),
-                    //    default_val: 0, // FIXME?
-                    //    comment: window.desc.clone(),
-                    //    offset,
-                    //    array_dimensions: vec![window.items],
-                    //    ty: Rc::new(RegisterType{
-                    //        name: None,
-                    //        width: ureg_schema::RegisterWidth::_32,
-                    //        fields: vec![ureg_schema::RegisterField{
-                    //            name: "value".into(),
-                    //            ty: field_ty(window.swaccess),
-                    //            default_val: 0,
-                    //            comment: "".into(),
-                    //            enum_type: None,
-                    //            position: 0,
-                    //            width: window.validbits,
-                    //        }]
-                    //        ,
-                    //    }),
-                    //}));
+                    registers.push(Rc::new(ureg_schema::Register{
+                        name: window.name.clone(),
+                        default_val: 0, // FIXME?
+                        comment: window.desc.clone(),
+                        offset,
+                        array_dimensions: vec![window.items],
+                        ty: Rc::new(RegisterType{
+                            name: None,
+                            width: ureg_schema::RegisterWidth::_32,
+                            fields: vec![ureg_schema::RegisterField{
+                                name: "value".into(),
+                                ty: field_ty(window.swaccess),
+                                default_val: 0,
+                                comment: "".into(),
+                                enum_type: None,
+                                position: 0,
+                                width: window.validbits,
+                            }]
+                            ,
+                        }),
+                    }));
                 }
                 ip::RegisterCmd::Single(register) => {
                     let ty = convert_reg_ty(register, offset)?;

@@ -140,14 +140,14 @@ pub struct Ip {
 #[derive(Deserialize, Debug)]
 pub struct Window {
     pub name: String,
-    //pub desc: String,
-    //pub items: u64,
-    //#[serde(with = "serde_str")]
-    //pub swaccess: SwAccess,
-    ////#[serde(rename = "byte-write")]
-    ////pub byte_write: bool,
-    //pub validbits: u8,
-    //pub unusual: bool,
+    pub desc: String,
+    pub items: u64,
+    #[serde(with = "serde_str")]
+    pub swaccess: SwAccess,
+    #[serde(rename = "byte-write")]
+    pub byte_write: bool,
+    pub validbits: u8,
+    pub unusual: bool,
 }
 
 #[derive(Deserialize, Debug)]
@@ -158,8 +158,8 @@ pub enum RegisterCmd {
     },
     Reserved{reserved: u64},
     Single(Register),
+    Window{window: Window},
     Other{window: serde_json::Value},
-    Window{window: Window}
 }
 
 #[derive(Deserialize, Debug)]
