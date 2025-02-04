@@ -293,7 +293,7 @@ fn ip_json_to_ureg_block(hjson: &str) -> anyhow::Result<RegisterBlock> {
                         reg_count = (multireg.count + (reg_width_bits - 1) / item_width) / repeats_per_reg;
                         for i in 0..reg_count {
                             let mut ty = ty.clone();
-                            for j in 0..repeats_per_reg.min(multireg.count - i * reg_width_bits) {
+                            for j in 0..repeats_per_reg.min(multireg.count - i * reg_width_bits / item_width) {
                                 for f in &fields {
                                     ty.fields.push(ureg_schema::RegisterField{
                                         name: format!("{}{}", f.name, i * reg_width_bits + j),
