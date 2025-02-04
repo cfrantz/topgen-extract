@@ -2,8 +2,8 @@ use ip::SwAccess;
 use serde::{de::Expected, Deserialize, Deserializer};
 use serde_derive::{Deserialize, Serialize};
 use ureg_schema::{FieldType, RegisterBlock};
-use std::{collections::{BTreeMap, HashMap}, fs, path::{Path, PathBuf}, rc::Rc, str::FromStr};
-use anyhow::anyhow;
+use std::{collections::{BTreeMap, HashMap}, fs, path::{Path, PathBuf}, process::{Command, ExitStatus, Stdio}, rc::Rc, str::FromStr};
+use anyhow::{anyhow, Context};
 
 mod ip;
 
@@ -272,8 +272,7 @@ fn convert_reg_ty(reg: &ip::Register, offset: u64) -> anyhow::Result<ureg_schema
     })
 }
 
-fn build_ureg(hjson_path: &Path) -> anyhow::Result<()> {
-    let hjson = std::fs::read_to_string(&hjson_path)?;
+fn ip_json_to_ureg_block(hjson: &str) -> anyhow::Result<RegisterBlock> {
     let ip: ip::Ip = serde_json::from_str(&hjson)?;
 
     let mut registers = vec![];
@@ -341,8 +340,14 @@ fn build_ureg(hjson_path: &Path) -> anyhow::Result<()> {
         registers,
         ..Default::default()
     };
+    return Ok(block)
+}
+
+fn build_ureg(hjson_path: &Path) -> anyhow::Result<()> {
+    let hjson = std::fs::read_to_string(&hjson_path)?;
+    let block = ip_json_to_ureg_block(&hjson);
     println!("{block:#?}");
-   return Ok(())
+    return Ok(())
 }
 
 fn find_ip_json(opentitan_repo_path: &Path, top_name: &str, ip_name: &str) -> anyhow::Result<PathBuf> {
@@ -368,12 +373,25 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str) -> anyhow::Result<()
         modules_by_type.entry(&module.ty).or_default().push(module);
     }
     for (module_type, modules) in modules_by_type {
-        let ip_json = find_ip_json(opentitan_repo_path, top_name, module_type)?;
-        println!("{module_type}: {}", ip_json.display());
+        let ip_json_path = find_ip_json(opentitan_repo_path, top_name, module_type)?;
+        let ctx = || format!("While collecting registers from {:?}", ip_json_path);
+        println!("{module_type}: {}", ip_json_path.display());
         for module in modules {
             println!("  {:#010x?}", module.base_addrs);
         }
-
+        let bazel_result = Command::new("bazel").current_dir(opentitan_repo_path)
+            .arg("run")
+            .arg("util:regtool")
+            .arg("--")
+            .arg("-j")
+            .arg(&ip_json_path)
+            .output().with_context(ctx)?;
+        if !bazel_result.status.success() {
+            return Err(anyhow!("Error running regtool: {} {}", String::from_utf8_lossy(&bazel_result.stdout), String::from_utf8_lossy(&bazel_result.stderr)));
+        }
+        let hjson = std::str::from_utf8(&bazel_result.stdout).with_context(ctx)?;
+        let block = ip_json_to_ureg_block(&hjson).with_context(ctx)?;
+        println!("{block:#?}")
     }
 
     Ok(())
