@@ -135,6 +135,8 @@ pub struct MultiReg {
     pub count: u64,
     #[serde(flatten)]
     pub register: Register,
+    #[serde(with = "serde_str_lower")]
+    pub compact: bool,
 }
 
 #[derive(Deserialize, Debug)]

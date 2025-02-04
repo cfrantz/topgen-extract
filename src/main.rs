@@ -3,6 +3,7 @@ use serde::{de::Expected, Deserialize};
 use serde_derive::{Deserialize, Serialize};
 use ureg_schema::{FieldType, RegisterBlock};
 use std::{collections::HashMap, path::Path, rc::Rc, str::FromStr};
+use anyhow::anyhow;
 
 mod ip;
 
@@ -253,16 +254,45 @@ fn build_ureg(hjson_path: &Path) -> anyhow::Result<()> {
     for reg in &ip.registers {
         match reg {
             ip::RegisterCmd::MultiReg { multireg } => {
-                let ty = convert_reg_ty(&multireg.register, offset)?;
-                registers.push(Rc::new(ureg_schema::Register{
-                    name: multireg.register.name.clone(),
-                    default_val: 0, // FIXME?
-                    comment: multireg.register.desc.clone(),
-                    offset,
-                    array_dimensions: vec![multireg.count],
-                    ty: Rc::new(ty),
-                }));
-                offset += 4 * multireg.count;
+                let mut ty = convert_reg_ty(&multireg.register, offset)?;
+                let mut reg_count = multireg.count;
+                if multireg.compact {
+                    let item_width = u64::from(ty.fields.iter().map(|f| f.position.checked_add(f.width).unwrap()).max().ok_or_else(|| anyhow!("No fields in multireg {}.{}", ip.name, multireg.register.name))?);
+                    let reg_width_bits = ty.width.in_bytes() * 8;
+                    let repeats_per_reg = reg_width_bits / item_width;
+                    let fields = std::mem::take(&mut ty.fields);
+                    reg_count = (multireg.count  + reg_width_bits - 1) / repeats_per_reg;
+                    for i in 0..reg_count {
+                        let mut ty = ty.clone();
+                        for j in 0..repeats_per_reg.min(multireg.count - i * reg_width_bits) {
+                            for f in &fields {
+                                ty.fields.push(ureg_schema::RegisterField{
+                                    name: format!("{}{}", f.name, i * reg_width_bits + j),
+                                    ..f.clone()
+                                })
+                            }
+                        }
+                        registers.push(Rc::new(ureg_schema::Register{
+                            name: format!("{}{}", multireg.register.name.trim_end_matches('0'), i),
+                            default_val: 0, // FIXME?
+                            comment: multireg.register.desc.clone(),
+                            offset,
+                            array_dimensions: vec![1],
+                            ty: Rc::new(ty),
+                        }));
+                        offset += 4;
+                    }
+                } else {
+                    registers.push(Rc::new(ureg_schema::Register{
+                        name: multireg.register.name.clone(),
+                        default_val: 0, // FIXME?
+                        comment: multireg.register.desc.clone(),
+                        offset,
+                        array_dimensions: vec![reg_count],
+                        ty: Rc::new(ty),
+                    }));
+                    offset += 4 * reg_count;
+                }
             },
             ip::RegisterCmd::Reserved { reserved } => offset += reserved * 4,
             ip::RegisterCmd::Single(register) => {
