@@ -453,6 +453,6 @@ fn main() {
     };
     match result {
         Ok(()) => {},
-        Err(e) => println!("{e:#}"),
+        Err(e) => eprintln!("{e:#}"),
     }
 }
