@@ -1,7 +1,7 @@
 use ip::SwAccess;
 use serde::{de::Expected, Deserialize, Deserializer};
 use serde_derive::{Deserialize, Serialize};
-use ureg_schema::{FieldType, RegisterBlock};
+use ureg_schema::{FieldType, RegisterBlock, RegisterType};
 use std::{collections::{BTreeMap, HashMap}, fs, path::{Path, PathBuf}, process::{Command, ExitStatus, Stdio}, rc::Rc, str::FromStr};
 use anyhow::{anyhow, Context};
 
@@ -260,7 +260,7 @@ fn convert_reg_ty(reg: &ip::Register, offset: u64) -> anyhow::Result<ureg_schema
             default_val: field.resval.as_num(),
             comment: field.desc.clone(),
             enum_type: enum_ty(&field.enums),
-            position: range.0,
+            position: range.1,
             width: range.0 - range.1 + 1,
         })
     }
@@ -277,62 +277,91 @@ fn ip_json_to_ureg_block(hjson: &str) -> anyhow::Result<RegisterBlock> {
 
     let mut registers = vec![];
     let mut offset = 0;
-    for reg in &ip.registers {
-        match reg {
-            ip::RegisterCmd::MultiReg { multireg } => {
-                let mut ty = convert_reg_ty(&multireg.register, offset)?;
-                let mut reg_count = multireg.count;
-                if multireg.compact {
+    for (bank_name, regs) in ip.registers.banks() {
+        for reg in regs {
+            match reg {
+                ip::RegisterCmd::MultiReg { multireg } => {
+                    let mut ty = convert_reg_ty(&multireg.register, offset)?;
+                    let mut reg_count = multireg.count;
                     let item_width = u64::from(ty.fields.iter().map(|f| f.position.checked_add(f.width).unwrap()).max().ok_or_else(|| anyhow!("No fields in multireg {}.{}", ip.name, multireg.register.name))?);
                     let reg_width_bits = ty.width.in_bytes() * 8;
                     let repeats_per_reg = reg_width_bits / item_width;
-                    let fields = std::mem::take(&mut ty.fields);
-                    reg_count = (multireg.count  + reg_width_bits - 1) / repeats_per_reg;
-                    for i in 0..reg_count {
-                        let mut ty = ty.clone();
-                        for j in 0..repeats_per_reg.min(multireg.count - i * reg_width_bits) {
-                            for f in &fields {
-                                ty.fields.push(ureg_schema::RegisterField{
-                                    name: format!("{}{}", f.name, i * reg_width_bits + j),
-                                    ..f.clone()
-                                })
+                    if multireg.compact && repeats_per_reg > 1{
+                        let fields = std::mem::take(&mut ty.fields);
+                        reg_count = (multireg.count + (reg_width_bits - 1) / item_width) / repeats_per_reg;
+                        for i in 0..reg_count {
+                            let mut ty = ty.clone();
+                            for j in 0..repeats_per_reg.min(multireg.count - i * reg_width_bits) {
+                                for f in &fields {
+                                    ty.fields.push(ureg_schema::RegisterField{
+                                        name: format!("{}{}", f.name, i * reg_width_bits + j),
+                                        ..f.clone()
+                                    })
+                                }
                             }
+                            registers.push(Rc::new(ureg_schema::Register{
+                                name: format!("{}{}", multireg.register.name.trim_end_matches('0'), i),
+                                default_val: 0, // FIXME?
+                                comment: multireg.register.desc.clone(),
+                                offset,
+                                array_dimensions: vec![1],
+                                ty: Rc::new(ty),
+                            }));
+                            offset += 4;
                         }
+                        continue;
+                    } else {
                         registers.push(Rc::new(ureg_schema::Register{
-                            name: format!("{}{}", multireg.register.name.trim_end_matches('0'), i),
+                            name: multireg.register.name.clone(),
                             default_val: 0, // FIXME?
                             comment: multireg.register.desc.clone(),
                             offset,
-                            array_dimensions: vec![1],
+                            array_dimensions: vec![reg_count],
                             ty: Rc::new(ty),
                         }));
-                        offset += 4;
+                        offset += 4 * reg_count;
                     }
-                } else {
+                },
+                ip::RegisterCmd::Reserved { reserved } => offset += reserved * 4,
+                ip::RegisterCmd::Window{window} => {
+                    //registers.push(Rc::new(ureg_schema::Register{
+                    //    name: window.name.clone(),
+                    //    default_val: 0, // FIXME?
+                    //    comment: window.desc.clone(),
+                    //    offset,
+                    //    array_dimensions: vec![window.items],
+                    //    ty: Rc::new(RegisterType{
+                    //        name: None,
+                    //        width: ureg_schema::RegisterWidth::_32,
+                    //        fields: vec![ureg_schema::RegisterField{
+                    //            name: "value".into(),
+                    //            ty: field_ty(window.swaccess),
+                    //            default_val: 0,
+                    //            comment: "".into(),
+                    //            enum_type: None,
+                    //            position: 0,
+                    //            width: window.validbits,
+                    //        }]
+                    //        ,
+                    //    }),
+                    //}));
+                }
+                ip::RegisterCmd::Single(register) => {
+                    let ty = convert_reg_ty(register, offset)?;
                     registers.push(Rc::new(ureg_schema::Register{
-                        name: multireg.register.name.clone(),
+                        name: register.name.clone(),
                         default_val: 0, // FIXME?
-                        comment: multireg.register.desc.clone(),
+                        comment: register.desc.clone(),
                         offset,
-                        array_dimensions: vec![reg_count],
+                        array_dimensions: vec![],
                         ty: Rc::new(ty),
                     }));
-                    offset += 4 * reg_count;
+                    offset += 4;
+                },
+                ip::RegisterCmd::Other{window} => {
+                    panic!("PANIC {window:#?}");
                 }
-            },
-            ip::RegisterCmd::Reserved { reserved } => offset += reserved * 4,
-            ip::RegisterCmd::Single(register) => {
-                let ty = convert_reg_ty(register, offset)?;
-                registers.push(Rc::new(ureg_schema::Register{
-                    name: register.name.clone(),
-                    default_val: 0, // FIXME?
-                    comment: register.desc.clone(),
-                    offset,
-                    array_dimensions: vec![],
-                    ty: Rc::new(ty),
-                }));
-                offset += 4;
-            },
+            }
         }
     }
     let block = RegisterBlock{

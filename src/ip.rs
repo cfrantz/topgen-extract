@@ -1,4 +1,4 @@
-use std::{fmt::Display, str::FromStr};
+use std::{collections::BTreeMap, fmt::Display, iter, str::FromStr};
 
 use serde_derive::Deserialize;
 
@@ -112,12 +112,43 @@ impl FromStr for SwAccess {
 }
 
 #[derive(Deserialize, Debug)]
+#[serde(untagged)]
+pub enum Registers {
+    SingleBank(Vec<RegisterCmd>),
+    MultiBank(BTreeMap<String, Vec<RegisterCmd>>),
+//    Other(BTreeMap<String, Vec<serde_json::Value>>),
+}
+impl Registers {
+    pub fn banks(&self) -> Box<dyn Iterator<Item=(&str, &[RegisterCmd])> + '_> {
+        match self {
+            Self::SingleBank(v) => Box::new(iter::once(("regs", v.as_slice()))),
+            Self::MultiBank(registers) => Box::new(registers.iter().map(|(s, v)| (s.as_str(), v.as_slice()))),
+        }
+
+    }
+}
+
+#[derive(Deserialize, Debug)]
 pub struct Ip {
     pub name: String,
     pub regwidth: u32,
-    pub registers: Vec<RegisterCmd>,
+
+    pub registers: Registers,
 }
 
+
+#[derive(Deserialize, Debug)]
+pub struct Window {
+    pub name: String,
+    //pub desc: String,
+    //pub items: u64,
+    //#[serde(with = "serde_str")]
+    //pub swaccess: SwAccess,
+    ////#[serde(rename = "byte-write")]
+    ////pub byte_write: bool,
+    //pub validbits: u8,
+    //pub unusual: bool,
+}
 
 #[derive(Deserialize, Debug)]
 #[serde(untagged)]
@@ -127,6 +158,8 @@ pub enum RegisterCmd {
     },
     Reserved{reserved: u64},
     Single(Register),
+    Other{window: serde_json::Value},
+    Window{window: Window}
 }
 
 #[derive(Deserialize, Debug)]
