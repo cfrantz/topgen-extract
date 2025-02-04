@@ -224,7 +224,7 @@ fn field_ty(access: SwAccess) -> ureg_schema::FieldType {
     match access {
         SwAccess::Ro => FieldType::RO,
         SwAccess::Rw => FieldType::RW,
-        SwAccess::Wo => FieldType::RO,
+        SwAccess::Wo => FieldType::WO,
         SwAccess::Rw0c => FieldType::W0C,
         SwAccess::Rw0s => FieldType::W0S,
         SwAccess::Rw1c => FieldType::W1C,
@@ -234,10 +234,11 @@ fn field_ty(access: SwAccess) -> ureg_schema::FieldType {
     }
 }
 
-fn enum_ty(e: &[ip::EnumValue]) -> Option<Rc<ureg_schema::Enum>> {
+fn enum_ty(bitrange: (u8, u8), e: &[ip::EnumValue]) -> Option<Rc<ureg_schema::Enum>> {
     if e.len() == 0 {
         return None;
     }
+
     Some(Rc::new(ureg_schema::Enum {
         name: None,
         variants: e.iter().map(|val| {
@@ -247,7 +248,7 @@ fn enum_ty(e: &[ip::EnumValue]) -> Option<Rc<ureg_schema::Enum>> {
                 // TODO: Add desc
             }
         }).collect(),
-        bit_width: 0,
+        bit_width: bitrange.0 - bitrange.1 + 1,
     }))
 }
 
@@ -268,7 +269,7 @@ fn convert_reg_ty(reg: &ip::Register, offset: u64) -> anyhow::Result<ureg_schema
             ty: field_ty(field.swaccess),
             default_val: field.resval.as_num(),
             comment: field.desc.clone(),
-            enum_type: enum_ty(&field.enums),
+            enum_type: enum_ty(range, &field.enums),
             position: range.1,
             width: range.0 - range.1 + 1,
         })
@@ -282,9 +283,8 @@ fn convert_reg_ty(reg: &ip::Register, offset: u64) -> anyhow::Result<ureg_schema
 }
 
 fn ip_json_to_ureg_block(block_name: &str, cmds: &[ip::RegisterCmd]) -> anyhow::Result<RegisterBlock> {
-
-    let mut registers = vec![];
     let mut offset = 0;
+    let mut registers = vec![];
         for cmd in cmds {
             match cmd {
                 ip::RegisterCmd::MultiReg { multireg } => {
@@ -442,6 +442,19 @@ fn set_enum_name(block: &mut RegisterBlock, reg_name: &str, field_name: &str, ne
     enum_type.name = Some(new_enum_name);
     Ok(())
 }
+fn tweak_field(block: &mut RegisterBlock, reg_name: &str, field_name: &str, tweak: impl FnOnce(&mut ureg_schema::RegisterField)) -> anyhow::Result<()> {
+    // TODO Upstream this helper into ureg_schema.
+    let Some(reg) = block.registers.iter_mut().find(|reg| reg.name == reg_name) else {
+        return Err(anyhow!("Unknown register {reg_name:?}"));
+    };
+    let reg = Rc::make_mut(reg);
+    let reg_ty = Rc::make_mut(&mut reg.ty);
+    let Some(field) = reg_ty.fields.iter_mut().find(|field| field.name == field_name) else {
+        return Err(anyhow!("Unknown field {field_name:?} in register {reg_name:?}"));
+    };
+    tweak(field);
+    Ok(())
+}
 
 fn should_skip_block(block: &mut RegisterBlock) -> bool {
     match block.name.as_str() {
@@ -463,11 +476,34 @@ fn tweak(block: &mut RegisterBlock) -> anyhow::Result<()> {
             set_enum_name(block, "BANK1_INFO0_REGWEN", "REGION", "InfoRegionWen".into())?;
             set_enum_name(block, "BANK1_INFO1_REGWEN", "REGION", "InfoRegionWen".into())?;
             set_enum_name(block, "BANK1_INFO2_REGWEN", "REGION", "InfoRegionWen".into())?;
+
+            // multi-bit w1c
+            tweak_field(block, "DIS", "VAL", |field| field.ty = FieldType::RW)?;
         }
         "lc_ctrl" => {
-            // Conflicts with then state enum in LC_STATE
-            set_enum_name(block, "LC_ID_STATE", "STATE", "IdState".into())?;
-            set_enum_name(block, "TRANSITION_TARGET", "STATE", "TargetState".into())?;
+            // These enums have 4 billion possibilities, which ureg doesn't support
+            block.remove_enums(&[
+                ("LC_STATE", "STATE"),
+                ("LC_ID_STATE", "STATE"),
+                ("TRANSITION_TARGET", "STATE"),
+            ]);
+        }
+        "csrng" => {
+            // multi-bit w1c
+            tweak_field(block, "HW_EXC_STS", "HW_EXC_STS", |field| field.ty = FieldType::RW)?;
+        }
+        "keymgr" => {
+            // ureg doesn't support w1c for fields larger than a single bit.
+            // Users should follow the instructions manually.
+            tweak_field(block, "OP_STATUS", "STATUS", |field| field.ty = FieldType::RW)?;
+        }
+        "rv_core_ibex" => {
+            // multi-bit w1c
+            tweak_field(block, "SW_FATAL_ERR", "VAL", |field| field.ty = FieldType::RW)?;
+        }
+        "sram_ctrl_regs" => {
+            // multi-bit w1c
+            tweak_field(block, "SCR_KEY_ROTATED", "SUCCESS", |field| field.ty = FieldType::RW)?;
         }
         _ => {},
     }
@@ -483,6 +519,12 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> a
     for module in &top.modules {
         modules_by_type.entry(&module.ty).or_default().push(module);
     }
+
+    let mut build_contents  = Vec::<u8>::new();
+    use std::io::Write;
+    writeln!(&mut build_contents, "load(\"@rules_rust//rust:defs.bzl\", \"rust_library\")").unwrap();
+    writeln!(&mut build_contents).unwrap();
+
     for (module_type, modules) in modules_by_type {
         let ip_json_path = find_ip_json(opentitan_repo_path, top_name, module_type)?;
         let ctx = || format!("While collecting registers from {:?}", ip_json_path);
@@ -516,7 +558,7 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> a
                 continue;
             }
             tweak(&mut block)?;
-            fs_write(&out_dir.join(format!("{block_name}.debug.txt")), format!("{block:#x?}").as_bytes())?;
+            //fs_write(&out_dir.join(format!("{block_name}.debug.txt")), format!("{block:#x?}").as_bytes())?;
             let validated_block = block.validate_and_dedup()?;
             let code = ureg_codegen::generate_code(&validated_block, ureg_codegen::Options { 
                 module: quote!{},
@@ -525,9 +567,16 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> a
             let rs_file = &out_dir.join(format!("{block_name}.rs"));
             fs_write(rs_file, rustfmt(&code.to_string())?.as_bytes())?;
 
+            writeln!(&mut build_contents, "rust_library(").unwrap();
+            writeln!(&mut build_contents, "    name = {block_name:?},").unwrap();
+            writeln!(&mut build_contents, "    srcs = [\"{block_name}.rs\"],").unwrap();
+            writeln!(&mut build_contents, "    visibility = [\"//visibility:public\"],").unwrap();
+            writeln!(&mut build_contents, "    deps = [\"@crates_mutask_opentitan//:ureg\"],").unwrap();
+            writeln!(&mut build_contents, ")").unwrap();
+            writeln!(&mut build_contents).unwrap();
         }
     }
-
+    fs_write(&out_dir.join("BUILD.bazel"), &build_contents)?;
     Ok(())
 }
 
