@@ -222,6 +222,8 @@ fn field_ty(access: SwAccess) -> ureg_schema::FieldType {
         SwAccess::Rw0s => FieldType::W0S,
         SwAccess::Rw1c => FieldType::W1C,
         SwAccess::Rw1s => FieldType::W1S,
+        SwAccess::R0w1c => FieldType::W1C,
+        SwAccess::Rc => FieldType::RO,
     }
 }
 
@@ -358,8 +360,8 @@ fn ip_json_to_ureg_block(hjson: &str) -> anyhow::Result<RegisterBlock> {
                     }));
                     offset += 4;
                 },
-                ip::RegisterCmd::Other{window} => {
-                    panic!("PANIC {window:#?}");
+                ip::RegisterCmd::Other(j) => {
+                    panic!("PANIC {j:#?}");
                 }
             }
         }

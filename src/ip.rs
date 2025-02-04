@@ -80,6 +80,8 @@ pub enum SwAccess {
     Rw0s,
     Rw1c,
     Rw1s,
+    R0w1c,
+    Rc,
 }
 impl Display for SwAccess {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -91,6 +93,8 @@ impl Display for SwAccess {
             SwAccess::Rw0s => "rw0s",
             SwAccess::Rw1c => "rw1c",
             SwAccess::Rw1s => "rw1s",
+            SwAccess::R0w1c => "r0w1c",
+            SwAccess::Rc => "rc",
         })
     }
 }
@@ -106,6 +110,8 @@ impl FromStr for SwAccess {
             "rw0s" => Ok(Self::Rw0s),
             "rw1c" => Ok(Self::Rw1c),
             "rw1s" => Ok(Self::Rw1s),
+            "r0w1c" => Ok(Self::R0w1c),
+            "rc" => Ok(Self::Rc),
             other => Err(format!("Unknown SwAccess {other:?}")),
         }
     }
@@ -116,13 +122,14 @@ impl FromStr for SwAccess {
 pub enum Registers {
     SingleBank(Vec<RegisterCmd>),
     MultiBank(BTreeMap<String, Vec<RegisterCmd>>),
-//    Other(BTreeMap<String, Vec<serde_json::Value>>),
+    Other(serde_json::Value),
 }
 impl Registers {
     pub fn banks(&self) -> Box<dyn Iterator<Item=(&str, &[RegisterCmd])> + '_> {
         match self {
             Self::SingleBank(v) => Box::new(iter::once(("regs", v.as_slice()))),
             Self::MultiBank(registers) => Box::new(registers.iter().map(|(s, v)| (s.as_str(), v.as_slice()))),
+            Self::Other(v) => panic!("{v:#?}")
         }
 
     }
@@ -159,7 +166,7 @@ pub enum RegisterCmd {
     Reserved{reserved: u64},
     Single(Register),
     Window{window: Window},
-    Other{window: serde_json::Value},
+    Other(serde_json::Value),
 }
 
 #[derive(Deserialize, Debug)]
