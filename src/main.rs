@@ -1,33 +1,60 @@
 use ip::SwAccess;
-use serde::{de::Expected, Deserialize};
+use serde::{de::Expected, Deserialize, Deserializer};
 use serde_derive::{Deserialize, Serialize};
 use ureg_schema::{FieldType, RegisterBlock};
-use std::{collections::HashMap, path::Path, rc::Rc, str::FromStr};
+use std::{collections::{BTreeMap, HashMap}, fs, path::{Path, PathBuf}, rc::Rc, str::FromStr};
 use anyhow::anyhow;
 
 mod ip;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
 struct Top {
     name: String,
     xbar: Vec<XBar>,
     #[serde(rename = "interrupt")]
     interrupts: Vec<Interrupt>,
+    #[serde(rename = "module")]
+    modules: Vec<Module>,
 }
 
-#[derive(Clone, Deserialize)]
+
+fn deserialize_base_addr<'de, D: Deserializer<'de>>(data: D) -> Result<BTreeMap<String, u32>, D::Error> {
+    use serde::de::{Error, Unexpected};
+    let map = BTreeMap::<String, String>::deserialize(data)?;
+    let mut result = BTreeMap::new();
+    for (key, str_value) in map {
+        if !str_value.starts_with("0x") {
+            return Err(D::Error::invalid_value(Unexpected::Str(&str_value), &"A string starting with 0x"));
+        }
+        result.insert(key, u32::from_str_radix(&str_value[2..], 16).map_err(D::Error::custom)?);
+    }
+    Ok(result)
+}
+
+#[derive(Clone, Deserialize, Debug)]
+struct Module {
+    name: String,
+
+    #[serde(rename = "type")]
+    ty: String,
+
+    #[serde(deserialize_with = "deserialize_base_addr")]
+    base_addrs: BTreeMap<String, u32>,
+}
+
+#[derive(Clone, Deserialize, Debug)]
 struct Interrupt {
     name: String,
     module_name: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
 struct XBar {
     name: String,
     nodes: Vec<Node>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
 struct Node {
     name: String,
     inst_type: Option<String>,
@@ -49,7 +76,7 @@ fn deserialize_hex_u32<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D:
     u32::from_str_radix(&s[2..], 16).map_err(D::Error::custom)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
 struct AddrRange {
     #[serde(deserialize_with = "deserialize_hex_u32")]
     base_addr: u32,
@@ -58,7 +85,7 @@ struct AddrRange {
     size_byte: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
 struct BaseAddr {
     #[serde(deserialize_with = "deserialize_hex_u32")]
     hart: u32,
@@ -318,12 +345,47 @@ fn build_ureg(hjson_path: &Path) -> anyhow::Result<()> {
    return Ok(())
 }
 
+fn find_ip_json(opentitan_repo_path: &Path, top_name: &str, ip_name: &str) -> anyhow::Result<PathBuf> {
+    for path in [opentitan_repo_path.join(format!("hw/ip/{ip_name}/data/{ip_name}.hjson")),
+                 opentitan_repo_path.join(format!("hw/{top_name}/ip_autogen/{ip_name}/data/{ip_name}.hjson")),
+                 opentitan_repo_path.join(format!("hw/{top_name}/ip/{ip_name}/data/{ip_name}.hjson")),
+                 ] {
+        if path.exists() {
+            return Ok(path);
+        }
+    }
+    Err(anyhow!("Unable to find IP json for {ip_name} in repo {}", opentitan_repo_path.display()))
+
+}
+
+fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str) -> anyhow::Result<()> {
+    let top_hjson_path = opentitan_repo_path.join(format!("hw/{top_name}/data/autogen/{top_name}.gen.hjson"));
+    println!("{}", top_hjson_path.display());
+    let hjson = std::fs::read_to_string(&top_hjson_path)?;
+    let top: Top = serde_hjson::from_str(&hjson)?;
+    let mut modules_by_type: BTreeMap<&str, Vec<&Module>> = BTreeMap::new();
+    for module in &top.modules {
+        modules_by_type.entry(&module.ty).or_default().push(module);
+    }
+    for (module_type, modules) in modules_by_type {
+        let ip_json = find_ip_json(opentitan_repo_path, top_name, module_type)?;
+        println!("{module_type}: {}", ip_json.display());
+        for module in modules {
+            println!("  {:#010x?}", module.base_addrs);
+        }
+
+    }
+
+    Ok(())
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let action = &args[1];
     let result = match action.as_str() {
         "chip_to_bazel" => chip_to_bazel(&Path::new(&args[2])),
         "build_ureg" => build_ureg(&Path::new(&args[2])),
+        "chip_to_ureg" => chip_to_ureg(&Path::new(&args[2]), &args[3]),
         unknown => panic!("Unrecognized action {unknown:?}"),
     };
     match result {
