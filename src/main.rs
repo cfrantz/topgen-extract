@@ -306,7 +306,7 @@ fn ip_json_to_ureg_block(hjson: &str) -> anyhow::Result<RegisterBlock> {
                                 default_val: 0, // FIXME?
                                 comment: multireg.register.desc.clone(),
                                 offset,
-                                array_dimensions: vec![1],
+                                array_dimensions: vec![],
                                 ty: Rc::new(ty),
                             }));
                             offset += 4;
@@ -422,7 +422,7 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str) -> anyhow::Result<()
         }
         let hjson = std::str::from_utf8(&bazel_result.stdout).with_context(ctx)?;
         let block = ip_json_to_ureg_block(&hjson).with_context(ctx)?;
-        println!("{block:#?}")
+        println!("{block:#x?}")
     }
 
     Ok(())
