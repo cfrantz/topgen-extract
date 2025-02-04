@@ -173,6 +173,7 @@ name = "topgen-extract"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "quote",
  "serde",
  "serde-hjson",
  "serde_derive",

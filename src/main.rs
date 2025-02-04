@@ -1,9 +1,10 @@
-use ip::SwAccess;
+use ip::{Register, SwAccess};
 use serde::{de::Expected, Deserialize, Deserializer};
 use serde_derive::{Deserialize, Serialize};
 use ureg_schema::{FieldType, RegisterBlock, RegisterType};
 use std::{collections::{BTreeMap, HashMap}, fs, path::{Path, PathBuf}, process::{Command, ExitStatus, Stdio}, rc::Rc, str::FromStr};
 use anyhow::{anyhow, Context};
+use quote::quote;
 
 mod ip;
 
@@ -40,6 +41,12 @@ struct Module {
 
     #[serde(deserialize_with = "deserialize_base_addr")]
     base_addrs: BTreeMap<String, u32>,
+}
+impl Module {
+    fn reg_addr(&self) -> u32 {
+        // FIXME
+        *self.base_addrs.get("null").or(self.base_addrs.get("regs")).unwrap_or(&42)
+    }
 }
 
 #[derive(Clone, Deserialize, Debug)]
@@ -396,7 +403,6 @@ fn find_ip_json(opentitan_repo_path: &Path, top_name: &str, ip_name: &str) -> an
 
 fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str) -> anyhow::Result<()> {
     let top_hjson_path = opentitan_repo_path.join(format!("hw/{top_name}/data/autogen/{top_name}.gen.hjson"));
-    println!("{}", top_hjson_path.display());
     let hjson = std::fs::read_to_string(&top_hjson_path)?;
     let top: Top = serde_hjson::from_str(&hjson)?;
     let mut modules_by_type: BTreeMap<&str, Vec<&Module>> = BTreeMap::new();
@@ -406,10 +412,6 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str) -> anyhow::Result<()
     for (module_type, modules) in modules_by_type {
         let ip_json_path = find_ip_json(opentitan_repo_path, top_name, module_type)?;
         let ctx = || format!("While collecting registers from {:?}", ip_json_path);
-        println!("{module_type}: {}", ip_json_path.display());
-        for module in modules {
-            println!("  {:#010x?}", module.base_addrs);
-        }
         let bazel_result = Command::new("bazel").current_dir(opentitan_repo_path)
             .arg("run")
             .arg("util:regtool")
@@ -421,8 +423,20 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str) -> anyhow::Result<()
             return Err(anyhow!("Error running regtool: {} {}", String::from_utf8_lossy(&bazel_result.stdout), String::from_utf8_lossy(&bazel_result.stderr)));
         }
         let hjson = std::str::from_utf8(&bazel_result.stdout).with_context(ctx)?;
-        let block = ip_json_to_ureg_block(&hjson).with_context(ctx)?;
-        println!("{block:#x?}")
+        let mut block = ip_json_to_ureg_block(&hjson).with_context(ctx)?;
+        for module in &modules {
+            block.instances.push(ureg_schema::RegisterBlockInstance { 
+                name: module.name.clone(),
+                address: module.reg_addr(),
+            });
+        }
+        let validated_block = block.validate_and_dedup()?;
+        let code = ureg_codegen::generate_code(&validated_block, ureg_codegen::Options { 
+            module: quote!{},
+             extern_types: Default::default(),
+        });
+        println!("{code}");
+        return Ok(())
     }
 
     Ok(())
