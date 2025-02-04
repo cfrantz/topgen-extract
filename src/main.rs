@@ -281,18 +281,16 @@ fn convert_reg_ty(reg: &ip::Register, offset: u64) -> anyhow::Result<ureg_schema
     })
 }
 
-fn ip_json_to_ureg_block(hjson: &str) -> anyhow::Result<RegisterBlock> {
-    let ip: ip::Ip = serde_json::from_str(&hjson)?;
+fn ip_json_to_ureg_block(block_name: &str, cmds: &[ip::RegisterCmd]) -> anyhow::Result<RegisterBlock> {
 
     let mut registers = vec![];
     let mut offset = 0;
-    for (bank_name, regs) in ip.registers.banks() {
-        for reg in regs {
-            match reg {
+        for cmd in cmds {
+            match cmd {
                 ip::RegisterCmd::MultiReg { multireg } => {
                     let mut ty = convert_reg_ty(&multireg.register, offset)?;
                     let mut reg_count = multireg.count;
-                    let item_width = u64::from(ty.fields.iter().map(|f| f.position.checked_add(f.width).unwrap()).max().ok_or_else(|| anyhow!("No fields in multireg {}.{}", ip.name, multireg.register.name))?);
+                    let item_width = u64::from(ty.fields.iter().map(|f| f.position.checked_add(f.width).unwrap()).max().ok_or_else(|| anyhow!("No fields in multireg {}.{}", block_name, multireg.register.name))?);
                     let reg_width_bits = ty.width.in_bytes() * 8;
                     let repeats_per_reg = reg_width_bits / item_width;
                     if multireg.compact && repeats_per_reg > 1{
@@ -354,6 +352,7 @@ fn ip_json_to_ureg_block(hjson: &str) -> anyhow::Result<RegisterBlock> {
                             ,
                         }),
                     }));
+                    offset += 4 * window.items;
                 }
                 ip::RegisterCmd::Single(register) => {
                     let ty = convert_reg_ty(register, offset)?;
@@ -372,20 +371,12 @@ fn ip_json_to_ureg_block(hjson: &str) -> anyhow::Result<RegisterBlock> {
                 }
             }
         }
-    }
     let block = RegisterBlock{
-        name: ip.name.clone(),
+        name: block_name.to_string(),
         registers,
         ..Default::default()
     };
     return Ok(block)
-}
-
-fn build_ureg(hjson_path: &Path) -> anyhow::Result<()> {
-    let hjson = std::fs::read_to_string(&hjson_path)?;
-    let block = ip_json_to_ureg_block(&hjson);
-    println!("{block:#?}");
-    return Ok(())
 }
 
 fn find_ip_json(opentitan_repo_path: &Path, top_name: &str, ip_name: &str) -> anyhow::Result<PathBuf> {
@@ -401,7 +392,90 @@ fn find_ip_json(opentitan_repo_path: &Path, top_name: &str, ip_name: &str) -> an
 
 }
 
-fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str) -> anyhow::Result<()> {
+fn fs_write(path: &Path, out: &[u8]) -> anyhow::Result<()> {
+    fs::write(path, out).with_context(|| format!("while writing {path:?}"))
+}
+
+fn run_cmd(cmd: &mut Command, input: Option<&[u8]>) -> anyhow::Result<String> {
+    cmd.stdin(Stdio::piped());
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+    let program = cmd.get_program().to_os_string();
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_os_string()).collect();
+    let ctx = || format!("While running command {:?} with args {:?}", program, args);
+
+    let mut subprocess = cmd.spawn().with_context(ctx)?;
+    if let (Some(mut stdin), Some(input)) = (subprocess.stdin.take(), input) {
+        std::io::Write::write_all(&mut stdin, input)?;
+    }
+    let output = subprocess.wait_with_output().with_context(ctx)?;
+    if output.status.success() {
+        Ok(String::from_utf8(output.stdout).with_context(ctx)?)
+    } else {
+        return Err(anyhow!(format!(
+                "subprocess exited with error\nstdout: {} stderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            ))).with_context(ctx);
+    }
+        
+}
+
+fn rustfmt(s: &str) -> anyhow::Result<String> {
+    run_cmd(&mut Command::new("rustfmt"), Some(s.as_bytes()))
+}
+
+fn set_enum_name(block: &mut RegisterBlock, reg_name: &str, field_name: &str, new_enum_name: String) -> anyhow::Result<()> {
+    // TODO Upstream this helper into ureg_schema.
+    let Some(reg) = block.registers.iter_mut().find(|reg| reg.name == reg_name) else {
+        return Err(anyhow!("Unknown register {reg_name:?}"));
+    };
+    let reg = Rc::make_mut(reg);
+    let reg_ty = Rc::make_mut(&mut reg.ty);
+    let Some(field) = reg_ty.fields.iter_mut().find(|field| field.name == field_name) else {
+        return Err(anyhow!("Unknown field {field_name:?} in register {reg_name:?}"));
+    };
+    let Some(enum_type) = field.enum_type.as_mut() else {
+        return Err(anyhow!("Not enum found for field {field_name:?} in register {reg_name:?}"));
+    };
+    let enum_type = Rc::make_mut(enum_type);
+    enum_type.name = Some(new_enum_name);
+    Ok(())
+}
+
+fn should_skip_block(block: &mut RegisterBlock) -> bool {
+    match block.name.as_str() {
+        // The duplicate field names in these redacted registers wreak havok with
+        // ureg type-naming heuristics. Skip, since we should never need these.
+        "flash_ctrl_prim" =>  true,
+        _ => false,
+    }
+}
+
+fn tweak(block: &mut RegisterBlock) -> anyhow::Result<()> {
+    match block.name.as_str() {
+        "flash_ctrl_core" => {
+            // These enums have conflicting names.
+            set_enum_name(block, "REGION_CFG_REGWEN", "REGION", "CfgRegionWen".into())?;
+            set_enum_name(block, "BANK0_INFO0_REGWEN", "REGION", "InfoRegionWen".into())?;
+            set_enum_name(block, "BANK0_INFO1_REGWEN", "REGION", "InfoRegionWen".into())?;
+            set_enum_name(block, "BANK0_INFO2_REGWEN", "REGION", "InfoRegionWen".into())?;
+            set_enum_name(block, "BANK1_INFO0_REGWEN", "REGION", "InfoRegionWen".into())?;
+            set_enum_name(block, "BANK1_INFO1_REGWEN", "REGION", "InfoRegionWen".into())?;
+            set_enum_name(block, "BANK1_INFO2_REGWEN", "REGION", "InfoRegionWen".into())?;
+        }
+        "lc_ctrl" => {
+            // Conflicts with then state enum in LC_STATE
+            set_enum_name(block, "LC_ID_STATE", "STATE", "IdState".into())?;
+            set_enum_name(block, "TRANSITION_TARGET", "STATE", "TargetState".into())?;
+        }
+        _ => {},
+    }
+    Ok(())
+
+}
+
+fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> anyhow::Result<()> {
     let top_hjson_path = opentitan_repo_path.join(format!("hw/{top_name}/data/autogen/{top_name}.gen.hjson"));
     let hjson = std::fs::read_to_string(&top_hjson_path)?;
     let top: Top = serde_hjson::from_str(&hjson)?;
@@ -423,20 +497,35 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str) -> anyhow::Result<()
             return Err(anyhow!("Error running regtool: {} {}", String::from_utf8_lossy(&bazel_result.stdout), String::from_utf8_lossy(&bazel_result.stderr)));
         }
         let hjson = std::str::from_utf8(&bazel_result.stdout).with_context(ctx)?;
-        let mut block = ip_json_to_ureg_block(&hjson).with_context(ctx)?;
-        for module in &modules {
-            block.instances.push(ureg_schema::RegisterBlockInstance { 
-                name: module.name.clone(),
-                address: module.reg_addr(),
+        let ip: ip::Ip = serde_json::from_str(&hjson)?;
+
+        for (bank_name, regs) in ip.registers.banks() {
+            let block_name =  if ip.registers.num_banks() == 1 {
+                module_type.to_string()
+            } else {
+                format!("{module_type}_{bank_name}")
+            };
+            let mut block = ip_json_to_ureg_block(&block_name, &regs).with_context(ctx)?;
+            for module in &modules {
+                block.instances.push(ureg_schema::RegisterBlockInstance { 
+                    name: module.name.clone(),
+                    address: module.reg_addr(),
+                });
+            }
+            if should_skip_block(&mut block) {
+                continue;
+            }
+            tweak(&mut block)?;
+            fs_write(&out_dir.join(format!("{block_name}.debug.txt")), format!("{block:#x?}").as_bytes())?;
+            let validated_block = block.validate_and_dedup()?;
+            let code = ureg_codegen::generate_code(&validated_block, ureg_codegen::Options { 
+                module: quote!{},
+                extern_types: Default::default(),
             });
+            let rs_file = &out_dir.join(format!("{block_name}.rs"));
+            fs_write(rs_file, rustfmt(&code.to_string())?.as_bytes())?;
+
         }
-        let validated_block = block.validate_and_dedup()?;
-        let code = ureg_codegen::generate_code(&validated_block, ureg_codegen::Options { 
-            module: quote!{},
-             extern_types: Default::default(),
-        });
-        println!("{code}");
-        return Ok(())
     }
 
     Ok(())
@@ -447,8 +536,7 @@ fn main() {
     let action = &args[1];
     let result = match action.as_str() {
         "chip_to_bazel" => chip_to_bazel(&Path::new(&args[2])),
-        "build_ureg" => build_ureg(&Path::new(&args[2])),
-        "chip_to_ureg" => chip_to_ureg(&Path::new(&args[2]), &args[3]),
+        "chip_to_ureg" => chip_to_ureg(&Path::new(&args[2]), &args[3], &Path::new(&args[4])),
         unknown => panic!("Unrecognized action {unknown:?}"),
     };
     match result {

@@ -131,8 +131,15 @@ impl Registers {
             Self::MultiBank(registers) => Box::new(registers.iter().map(|(s, v)| (s.as_str(), v.as_slice()))),
             Self::Other(v) => panic!("{v:#?}")
         }
-
     }
+    pub fn num_banks(&self) -> usize {
+        match self {
+            Self::SingleBank(_) => 1,
+            Self::MultiBank(registers) => registers.len(),
+            Self::Other(v) => panic!("{v:#?}")
+        }
+    }
+
 }
 
 #[derive(Deserialize, Debug)]
