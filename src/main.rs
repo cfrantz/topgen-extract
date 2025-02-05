@@ -354,7 +354,7 @@ fn ip_json_to_ureg_block(
                         }
                         registers.push(Rc::new(ureg_schema::Register {
                             name: format!("{}{}", multireg.register.name.trim_end_matches('0'), i),
-                            default_val: 0, // FIXME?
+                            default_val: default_val_from_fields(&ty.fields),
                             comment: multireg.register.desc.clone(),
                             offset,
                             array_dimensions: vec![],
@@ -366,7 +366,7 @@ fn ip_json_to_ureg_block(
                 } else {
                     registers.push(Rc::new(ureg_schema::Register {
                         name: multireg.register.name.clone(),
-                        default_val: 0, // FIXME?
+                        default_val: default_val_from_fields(&ty.fields),
                         comment: multireg.register.desc.clone(),
                         offset,
                         array_dimensions: vec![reg_count],
@@ -379,7 +379,7 @@ fn ip_json_to_ureg_block(
             ip::RegisterCmd::Window { window } => {
                 registers.push(Rc::new(ureg_schema::Register {
                     name: window.name.clone(),
-                    default_val: 0, // FIXME?
+                    default_val: 0,
                     comment: window.desc.clone(),
                     offset,
                     array_dimensions: vec![window.items],
@@ -403,7 +403,7 @@ fn ip_json_to_ureg_block(
                 let ty = convert_reg_ty(register, offset)?;
                 registers.push(Rc::new(ureg_schema::Register {
                     name: register.name.clone(),
-                    default_val: 0, // FIXME?
+                    default_val: default_val_from_fields(&ty.fields),
                     comment: register.desc.clone(),
                     offset,
                     array_dimensions: vec![],
@@ -481,6 +481,16 @@ fn run_cmd(cmd: &mut Command, input: Option<&[u8]>) -> anyhow::Result<String> {
 
 fn rustfmt(s: &str) -> anyhow::Result<String> {
     run_cmd(&mut Command::new("rustfmt"), Some(s.as_bytes()))
+}
+
+fn default_val_from_fields<'a>(
+    fields: impl IntoIterator<Item = &'a ureg_schema::RegisterField>,
+) -> u64 {
+    // TODO: Upstream this helper into ureg_schema
+    fields.into_iter().fold(0, |reset, field| {
+        let width_mask = (1 << field.width) - 1;
+        reset | ((field.default_val & width_mask) << field.position)
+    })
 }
 
 fn set_enum_name(
