@@ -429,6 +429,10 @@ fn find_ip_json(
     top_name: &str,
     ip_name: &str,
 ) -> anyhow::Result<PathBuf> {
+    let mut result = Err(anyhow!(
+        "Unable to find IP json for {ip_name} in repo {}",
+        opentitan_repo_path.display()
+    ));
     for path in [
         opentitan_repo_path.join(format!("hw/ip/{ip_name}/data/{ip_name}.hjson")),
         opentitan_repo_path.join(format!(
@@ -437,13 +441,13 @@ fn find_ip_json(
         opentitan_repo_path.join(format!("hw/{top_name}/ip/{ip_name}/data/{ip_name}.hjson")),
     ] {
         if path.exists() {
-            return Ok(path);
+            if let Ok(previously_found_path) = &result {
+                return Err(anyhow!("IP with name {ip_name:?} found in conflicting locations {path:?} and {previously_found_path:?}"));
+            };
+            result = Ok(path)
         }
     }
-    Err(anyhow!(
-        "Unable to find IP json for {ip_name} in repo {}",
-        opentitan_repo_path.display()
-    ))
+    result
 }
 
 fn fs_write(path: &Path, out: &[u8]) -> anyhow::Result<()> {
