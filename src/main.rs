@@ -57,13 +57,8 @@ struct Module {
     base_addrs: BTreeMap<String, u32>,
 }
 impl Module {
-    fn reg_addr(&self) -> u32 {
-        // FIXME
-        *self
-            .base_addrs
-            .get("null")
-            .or(self.base_addrs.get("regs"))
-            .unwrap_or(&42)
+    fn reg_addr(&self, bank_name: &str) -> Option<u32> {
+        self.base_addrs.get(bank_name).copied()
     }
 }
 
@@ -680,9 +675,14 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> a
             };
             let mut block = ip_json_to_ureg_block(&block_name, &regs).with_context(ctx)?;
             for module in &modules {
+                let Some(address) = module.reg_addr(&bank_name) else {
+                    return Err(anyhow!(
+                        "Can't find address for bank {bank_name:?} in module {module_type:?}"
+                    ));
+                };
                 block.instances.push(ureg_schema::RegisterBlockInstance {
                     name: module.name.clone(),
-                    address: module.reg_addr(),
+                    address,
                 });
             }
             if should_skip_block(&mut block) {

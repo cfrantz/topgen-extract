@@ -138,7 +138,7 @@ pub enum Registers {
 impl Registers {
     pub fn banks(&self) -> Box<dyn Iterator<Item = (&str, &[RegisterCmd])> + '_> {
         match self {
-            Self::SingleBank(v) => Box::new(iter::once(("regs", v.as_slice()))),
+            Self::SingleBank(v) => Box::new(iter::once(("null", v.as_slice()))),
             Self::MultiBank(registers) => {
                 Box::new(registers.iter().map(|(s, v)| (s.as_str(), v.as_slice())))
             }
