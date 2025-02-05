@@ -6,14 +6,18 @@ mod serde_str {
     use std::fmt::Display;
     use std::str::FromStr;
 
-    use super::*;
-    use serde::de::{Error, Unexpected};
+    use serde::de::Error;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub fn serialize<S: Serializer, T: Display>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer, T: Display>(
+        value: &T,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         serializer.collect_str(&value.to_string())
     }
-    pub fn deserialize<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(deserializer: D) -> Result<T, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(
+        deserializer: D,
+    ) -> Result<T, D::Error> {
         let s = String::deserialize(deserializer)?;
         match T::from_str(&s) {
             Ok(val) => Ok(val),
@@ -26,14 +30,18 @@ mod serde_str_lower {
     use std::fmt::Display;
     use std::str::FromStr;
 
-    use super::*;
-    use serde::de::{Error, Unexpected};
+    use serde::de::Error;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub fn serialize<S: Serializer, T: Display>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer, T: Display>(
+        value: &T,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         serializer.collect_str(&value.to_string())
     }
-    pub fn deserialize<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(deserializer: D) -> Result<T, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(
+        deserializer: D,
+    ) -> Result<T, D::Error> {
         let s = String::deserialize(deserializer)?;
         match T::from_str(&s.to_lowercase()) {
             Ok(val) => Ok(val),
@@ -46,18 +54,22 @@ mod serde_str_opt {
     use std::fmt::Display;
     use std::str::FromStr;
 
-    use super::*;
-    use serde::de::{Error, Unexpected};
+    use serde::de::Error;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub fn serialize<S: Serializer, T: Display>(value: &Option<T>, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer, T: Display>(
+        value: &Option<T>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
         if let Some(value) = value {
             serializer.collect_str(&value.to_string())
         } else {
             serializer.serialize_none()
         }
     }
-    pub fn deserialize<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>, T: FromStr<Err: Display>>(
+        deserializer: D,
+    ) -> Result<Option<T>, D::Error> {
         let s = Option::<String>::deserialize(deserializer)?;
         let Some(s) = s else {
             return Ok(None);
@@ -69,7 +81,6 @@ mod serde_str_opt {
         }
     }
 }
-
 
 #[derive(Clone, Copy, Deserialize, Debug)]
 pub enum SwAccess {
@@ -125,21 +136,22 @@ pub enum Registers {
     Other(serde_json::Value),
 }
 impl Registers {
-    pub fn banks(&self) -> Box<dyn Iterator<Item=(&str, &[RegisterCmd])> + '_> {
+    pub fn banks(&self) -> Box<dyn Iterator<Item = (&str, &[RegisterCmd])> + '_> {
         match self {
             Self::SingleBank(v) => Box::new(iter::once(("regs", v.as_slice()))),
-            Self::MultiBank(registers) => Box::new(registers.iter().map(|(s, v)| (s.as_str(), v.as_slice()))),
-            Self::Other(v) => panic!("{v:#?}")
+            Self::MultiBank(registers) => {
+                Box::new(registers.iter().map(|(s, v)| (s.as_str(), v.as_slice())))
+            }
+            Self::Other(v) => panic!("{v:#?}"),
         }
     }
     pub fn num_banks(&self) -> usize {
         match self {
             Self::SingleBank(_) => 1,
             Self::MultiBank(registers) => registers.len(),
-            Self::Other(v) => panic!("{v:#?}")
+            Self::Other(v) => panic!("{v:#?}"),
         }
     }
-
 }
 
 #[derive(Deserialize, Debug)]
@@ -149,7 +161,6 @@ pub struct Ip {
 
     pub registers: Registers,
 }
-
 
 #[derive(Deserialize, Debug)]
 pub struct Window {
@@ -167,12 +178,10 @@ pub struct Window {
 #[derive(Deserialize, Debug)]
 #[serde(untagged)]
 pub enum RegisterCmd {
-    MultiReg{
-        multireg: MultiReg,
-    },
-    Reserved{reserved: u64},
+    MultiReg { multireg: MultiReg },
+    Reserved { reserved: u64 },
     Single(Register),
-    Window{window: Window},
+    Window { window: Window },
     Other(serde_json::Value),
 }
 
@@ -204,14 +213,8 @@ pub struct Register {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(untagged)]
 pub enum ResVal {
-    Bool(
-        #[serde(with = "serde_str_lower")]
-        bool
-    ),
-    Int(
-        #[serde(with = "serde_str")]
-        u64
-    ),
+    Bool(#[serde(with = "serde_str_lower")] bool),
+    Int(#[serde(with = "serde_str")] u64),
     Other(String),
 }
 impl ResVal {

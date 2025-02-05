@@ -1,10 +1,17 @@
-use ip::{Register, SwAccess};
-use serde::{de::Expected, Deserialize, Deserializer};
-use serde_derive::{Deserialize, Serialize};
-use ureg_schema::{FieldType, RegisterBlock, RegisterType};
-use std::{collections::{BTreeMap, HashMap}, fs, path::{Path, PathBuf}, process::{Command, ExitStatus, Stdio}, rc::Rc, str::FromStr};
 use anyhow::{anyhow, Context};
+use ip::SwAccess;
 use quote::quote;
+use serde::{Deserialize, Deserializer};
+use serde_derive::Deserialize;
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    rc::Rc,
+    str::FromStr,
+};
+use ureg_schema::{FieldType, RegisterBlock, RegisterType};
 
 mod ip;
 
@@ -18,16 +25,23 @@ struct Top {
     modules: Vec<Module>,
 }
 
-
-fn deserialize_base_addr<'de, D: Deserializer<'de>>(data: D) -> Result<BTreeMap<String, u32>, D::Error> {
+fn deserialize_base_addr<'de, D: Deserializer<'de>>(
+    data: D,
+) -> Result<BTreeMap<String, u32>, D::Error> {
     use serde::de::{Error, Unexpected};
     let map = BTreeMap::<String, String>::deserialize(data)?;
     let mut result = BTreeMap::new();
     for (key, str_value) in map {
         if !str_value.starts_with("0x") {
-            return Err(D::Error::invalid_value(Unexpected::Str(&str_value), &"A string starting with 0x"));
+            return Err(D::Error::invalid_value(
+                Unexpected::Str(&str_value),
+                &"A string starting with 0x",
+            ));
         }
-        result.insert(key, u32::from_str_radix(&str_value[2..], 16).map_err(D::Error::custom)?);
+        result.insert(
+            key,
+            u32::from_str_radix(&str_value[2..], 16).map_err(D::Error::custom)?,
+        );
     }
     Ok(result)
 }
@@ -45,7 +59,11 @@ struct Module {
 impl Module {
     fn reg_addr(&self) -> u32 {
         // FIXME
-        *self.base_addrs.get("null").or(self.base_addrs.get("regs")).unwrap_or(&42)
+        *self
+            .base_addrs
+            .get("null")
+            .or(self.base_addrs.get("regs"))
+            .unwrap_or(&42)
     }
 }
 
@@ -78,7 +96,10 @@ fn deserialize_hex_u32<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D:
     use serde::de::{Error, Unexpected};
     let s = String::deserialize(d)?;
     if !s.starts_with("0x") {
-        return Err(D::Error::invalid_value(Unexpected::Str(&s), &"A string starting with 0x"));
+        return Err(D::Error::invalid_value(
+            Unexpected::Str(&s),
+            &"A string starting with 0x",
+        ));
     }
     u32::from_str_radix(&s[2..], 16).map_err(D::Error::custom)
 }
@@ -100,7 +121,6 @@ struct BaseAddr {
 
 struct Peripheral {
     mmio_range: std::ops::Range<u64>,
-
 }
 
 fn camel_case(name: &str) -> String {
@@ -142,8 +162,8 @@ fn name_to_8cc(name: &str) -> String {
         s => s,
     };
     let name = name.trim_end_matches("_aon");
-    let mut name = name.replace(".", "_");
-    let mut name = name.replace("device", "dev");
+    let name = name.replace(".", "_");
+    let name = name.replace("device", "dev");
     let mut name = name.replace("_aon_", "_");
     if name.ends_with("_prim") {
         name = format!("{}_p", &name[..name.len() - 5]);
@@ -178,7 +198,10 @@ fn chip_to_bazel(hjson_path: &Path) -> anyhow::Result<()> {
         }
     }
     for (index, interrupt) in top.interrupts.iter().enumerate() {
-        node_interrupts.entry(interrupt.module_name.clone()).or_default().push(interrupt.clone());
+        node_interrupts
+            .entry(interrupt.module_name.clone())
+            .or_default()
+            .push(interrupt.clone());
         println!("mutask_irq(");
         println!("    name = {:?},", format!("irq_{}", interrupt.name));
         println!("    index = {:?},", index + 1);
@@ -192,7 +215,11 @@ fn chip_to_bazel(hjson_path: &Path) -> anyhow::Result<()> {
             println!("    name = {:?},", node.name.replace(".", "_"));
             println!("    id = {:?},", name_to_8cc(&node.name));
             println!("    mmio_start_addr = {:#x},", start);
-            println!("    mmio_end_addr = {:#x},  # {} bytes", start + arange.size_byte, arange.size_byte);
+            println!(
+                "    mmio_end_addr = {:#x},  # {} bytes",
+                start + arange.size_byte,
+                arange.size_byte
+            );
             if let Some(interrupts) = node_interrupts.get(&node.name) {
                 println!("    irqs = [");
                 for interrupt in interrupts {
@@ -211,7 +238,10 @@ fn chip_to_bazel(hjson_path: &Path) -> anyhow::Result<()> {
     println!("    ],");
     println!("    irqs = [");
     for interrupt in &top.interrupts {
-        println!("        {:?},", format!(":irq_{}", interrupt.name.replace(".", "_")));
+        println!(
+            "        {:?},",
+            format!(":irq_{}", interrupt.name.replace(".", "_"))
+        );
     }
     println!("    ],");
     println!(")");
@@ -241,13 +271,16 @@ fn enum_ty(bitrange: (u8, u8), e: &[ip::EnumValue]) -> Option<Rc<ureg_schema::En
 
     Some(Rc::new(ureg_schema::Enum {
         name: None,
-        variants: e.iter().map(|val| {
-            ureg_schema::EnumVariant {
-                name: val.name.clone(),
-                value: val.value,
-                // TODO: Add desc
-            }
-        }).collect(),
+        variants: e
+            .iter()
+            .map(|val| {
+                ureg_schema::EnumVariant {
+                    name: val.name.clone(),
+                    value: val.value,
+                    // TODO: Add desc
+                }
+            })
+            .collect(),
         bit_width: bitrange.0 - bitrange.1 + 1,
     }))
 }
@@ -257,14 +290,14 @@ fn parse_bitrange(s: &str) -> anyhow::Result<(u8, u8)> {
         return Ok((u8::from_str(start)?, u8::from_str(end)?));
     };
     let val = u8::from_str(s)?;
-    return Ok((val, val))
+    return Ok((val, val));
 }
 
 fn convert_reg_ty(reg: &ip::Register, offset: u64) -> anyhow::Result<ureg_schema::RegisterType> {
     let mut fields = vec![];
     for field in &reg.fields {
         let range = parse_bitrange(&field.bits)?;
-        fields.push(ureg_schema::RegisterField{
+        fields.push(ureg_schema::RegisterField {
             name: field.name.clone(),
             ty: field_ty(field.swaccess),
             default_val: field.resval.as_num(),
@@ -275,121 +308,147 @@ fn convert_reg_ty(reg: &ip::Register, offset: u64) -> anyhow::Result<ureg_schema
         })
     }
 
-    Ok(ureg_schema::RegisterType{
+    Ok(ureg_schema::RegisterType {
         name: None,
         width: ureg_schema::RegisterWidth::_32,
         fields: fields,
     })
 }
 
-fn ip_json_to_ureg_block(block_name: &str, cmds: &[ip::RegisterCmd]) -> anyhow::Result<RegisterBlock> {
+fn ip_json_to_ureg_block(
+    block_name: &str,
+    cmds: &[ip::RegisterCmd],
+) -> anyhow::Result<RegisterBlock> {
     let mut offset = 0;
     let mut registers = vec![];
-        for cmd in cmds {
-            match cmd {
-                ip::RegisterCmd::MultiReg { multireg } => {
-                    let mut ty = convert_reg_ty(&multireg.register, offset)?;
-                    let mut reg_count = multireg.count;
-                    let item_width = u64::from(ty.fields.iter().map(|f| f.position.checked_add(f.width).unwrap()).max().ok_or_else(|| anyhow!("No fields in multireg {}.{}", block_name, multireg.register.name))?);
-                    let reg_width_bits = ty.width.in_bytes() * 8;
-                    let repeats_per_reg = reg_width_bits / item_width;
-                    if multireg.compact && repeats_per_reg > 1{
-                        let fields = std::mem::take(&mut ty.fields);
-                        reg_count = (multireg.count + (reg_width_bits - 1) / item_width) / repeats_per_reg;
-                        for i in 0..reg_count {
-                            let mut ty = ty.clone();
-                            for j in 0..repeats_per_reg.min(multireg.count - i * reg_width_bits / item_width) {
-                                for f in &fields {
-                                    ty.fields.push(ureg_schema::RegisterField{
-                                        name: format!("{}{}", f.name, i * reg_width_bits + j),
-                                        ..f.clone()
-                                    })
-                                }
+    for cmd in cmds {
+        match cmd {
+            ip::RegisterCmd::MultiReg { multireg } => {
+                let mut ty = convert_reg_ty(&multireg.register, offset)?;
+                let mut reg_count = multireg.count;
+                let item_width = u64::from(
+                    ty.fields
+                        .iter()
+                        .map(|f| f.position.checked_add(f.width).unwrap())
+                        .max()
+                        .ok_or_else(|| {
+                            anyhow!(
+                                "No fields in multireg {}.{}",
+                                block_name,
+                                multireg.register.name
+                            )
+                        })?,
+                );
+                let reg_width_bits = ty.width.in_bytes() * 8;
+                let repeats_per_reg = reg_width_bits / item_width;
+                if multireg.compact && repeats_per_reg > 1 {
+                    let fields = std::mem::take(&mut ty.fields);
+                    reg_count =
+                        (multireg.count + (reg_width_bits - 1) / item_width) / repeats_per_reg;
+                    for i in 0..reg_count {
+                        let mut ty = ty.clone();
+                        for j in
+                            0..repeats_per_reg.min(multireg.count - i * reg_width_bits / item_width)
+                        {
+                            for f in &fields {
+                                ty.fields.push(ureg_schema::RegisterField {
+                                    name: format!("{}{}", f.name, i * reg_width_bits + j),
+                                    ..f.clone()
+                                })
                             }
-                            registers.push(Rc::new(ureg_schema::Register{
-                                name: format!("{}{}", multireg.register.name.trim_end_matches('0'), i),
-                                default_val: 0, // FIXME?
-                                comment: multireg.register.desc.clone(),
-                                offset,
-                                array_dimensions: vec![],
-                                ty: Rc::new(ty),
-                            }));
-                            offset += 4;
                         }
-                        continue;
-                    } else {
-                        registers.push(Rc::new(ureg_schema::Register{
-                            name: multireg.register.name.clone(),
+                        registers.push(Rc::new(ureg_schema::Register {
+                            name: format!("{}{}", multireg.register.name.trim_end_matches('0'), i),
                             default_val: 0, // FIXME?
                             comment: multireg.register.desc.clone(),
                             offset,
-                            array_dimensions: vec![reg_count],
+                            array_dimensions: vec![],
                             ty: Rc::new(ty),
                         }));
-                        offset += 4 * reg_count;
+                        offset += 4;
                     }
-                },
-                ip::RegisterCmd::Reserved { reserved } => offset += reserved * 4,
-                ip::RegisterCmd::Window{window} => {
-                    registers.push(Rc::new(ureg_schema::Register{
-                        name: window.name.clone(),
+                    continue;
+                } else {
+                    registers.push(Rc::new(ureg_schema::Register {
+                        name: multireg.register.name.clone(),
                         default_val: 0, // FIXME?
-                        comment: window.desc.clone(),
+                        comment: multireg.register.desc.clone(),
                         offset,
-                        array_dimensions: vec![window.items],
-                        ty: Rc::new(RegisterType{
-                            name: None,
-                            width: ureg_schema::RegisterWidth::_32,
-                            fields: vec![ureg_schema::RegisterField{
-                                name: "value".into(),
-                                ty: field_ty(window.swaccess),
-                                default_val: 0,
-                                comment: "".into(),
-                                enum_type: None,
-                                position: 0,
-                                width: window.validbits,
-                            }]
-                            ,
-                        }),
-                    }));
-                    offset += 4 * window.items;
-                }
-                ip::RegisterCmd::Single(register) => {
-                    let ty = convert_reg_ty(register, offset)?;
-                    registers.push(Rc::new(ureg_schema::Register{
-                        name: register.name.clone(),
-                        default_val: 0, // FIXME?
-                        comment: register.desc.clone(),
-                        offset,
-                        array_dimensions: vec![],
+                        array_dimensions: vec![reg_count],
                         ty: Rc::new(ty),
                     }));
-                    offset += 4;
-                },
-                ip::RegisterCmd::Other(j) => {
-                    panic!("PANIC {j:#?}");
+                    offset += 4 * reg_count;
                 }
             }
+            ip::RegisterCmd::Reserved { reserved } => offset += reserved * 4,
+            ip::RegisterCmd::Window { window } => {
+                registers.push(Rc::new(ureg_schema::Register {
+                    name: window.name.clone(),
+                    default_val: 0, // FIXME?
+                    comment: window.desc.clone(),
+                    offset,
+                    array_dimensions: vec![window.items],
+                    ty: Rc::new(RegisterType {
+                        name: None,
+                        width: ureg_schema::RegisterWidth::_32,
+                        fields: vec![ureg_schema::RegisterField {
+                            name: "value".into(),
+                            ty: field_ty(window.swaccess),
+                            default_val: 0,
+                            comment: "".into(),
+                            enum_type: None,
+                            position: 0,
+                            width: window.validbits,
+                        }],
+                    }),
+                }));
+                offset += 4 * window.items;
+            }
+            ip::RegisterCmd::Single(register) => {
+                let ty = convert_reg_ty(register, offset)?;
+                registers.push(Rc::new(ureg_schema::Register {
+                    name: register.name.clone(),
+                    default_val: 0, // FIXME?
+                    comment: register.desc.clone(),
+                    offset,
+                    array_dimensions: vec![],
+                    ty: Rc::new(ty),
+                }));
+                offset += 4;
+            }
+            ip::RegisterCmd::Other(j) => {
+                panic!("PANIC {j:#?}");
+            }
         }
-    let block = RegisterBlock{
+    }
+    let block = RegisterBlock {
         name: block_name.to_string(),
         registers,
         ..Default::default()
     };
-    return Ok(block)
+    return Ok(block);
 }
 
-fn find_ip_json(opentitan_repo_path: &Path, top_name: &str, ip_name: &str) -> anyhow::Result<PathBuf> {
-    for path in [opentitan_repo_path.join(format!("hw/ip/{ip_name}/data/{ip_name}.hjson")),
-                 opentitan_repo_path.join(format!("hw/{top_name}/ip_autogen/{ip_name}/data/{ip_name}.hjson")),
-                 opentitan_repo_path.join(format!("hw/{top_name}/ip/{ip_name}/data/{ip_name}.hjson")),
-                 ] {
+fn find_ip_json(
+    opentitan_repo_path: &Path,
+    top_name: &str,
+    ip_name: &str,
+) -> anyhow::Result<PathBuf> {
+    for path in [
+        opentitan_repo_path.join(format!("hw/ip/{ip_name}/data/{ip_name}.hjson")),
+        opentitan_repo_path.join(format!(
+            "hw/{top_name}/ip_autogen/{ip_name}/data/{ip_name}.hjson"
+        )),
+        opentitan_repo_path.join(format!("hw/{top_name}/ip/{ip_name}/data/{ip_name}.hjson")),
+    ] {
         if path.exists() {
             return Ok(path);
         }
     }
-    Err(anyhow!("Unable to find IP json for {ip_name} in repo {}", opentitan_repo_path.display()))
-
+    Err(anyhow!(
+        "Unable to find IP json for {ip_name} in repo {}",
+        opentitan_repo_path.display()
+    ))
 }
 
 fn fs_write(path: &Path, out: &[u8]) -> anyhow::Result<()> {
@@ -413,44 +472,68 @@ fn run_cmd(cmd: &mut Command, input: Option<&[u8]>) -> anyhow::Result<String> {
         Ok(String::from_utf8(output.stdout).with_context(ctx)?)
     } else {
         return Err(anyhow!(format!(
-                "subprocess exited with error\nstdout: {} stderr: {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            ))).with_context(ctx);
+            "subprocess exited with error\nstdout: {} stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        )))
+        .with_context(ctx);
     }
-        
 }
 
 fn rustfmt(s: &str) -> anyhow::Result<String> {
     run_cmd(&mut Command::new("rustfmt"), Some(s.as_bytes()))
 }
 
-fn set_enum_name(block: &mut RegisterBlock, reg_name: &str, field_name: &str, new_enum_name: String) -> anyhow::Result<()> {
+fn set_enum_name(
+    block: &mut RegisterBlock,
+    reg_name: &str,
+    field_name: &str,
+    new_enum_name: String,
+) -> anyhow::Result<()> {
     // TODO Upstream this helper into ureg_schema.
     let Some(reg) = block.registers.iter_mut().find(|reg| reg.name == reg_name) else {
         return Err(anyhow!("Unknown register {reg_name:?}"));
     };
     let reg = Rc::make_mut(reg);
     let reg_ty = Rc::make_mut(&mut reg.ty);
-    let Some(field) = reg_ty.fields.iter_mut().find(|field| field.name == field_name) else {
-        return Err(anyhow!("Unknown field {field_name:?} in register {reg_name:?}"));
+    let Some(field) = reg_ty
+        .fields
+        .iter_mut()
+        .find(|field| field.name == field_name)
+    else {
+        return Err(anyhow!(
+            "Unknown field {field_name:?} in register {reg_name:?}"
+        ));
     };
     let Some(enum_type) = field.enum_type.as_mut() else {
-        return Err(anyhow!("Not enum found for field {field_name:?} in register {reg_name:?}"));
+        return Err(anyhow!(
+            "Not enum found for field {field_name:?} in register {reg_name:?}"
+        ));
     };
     let enum_type = Rc::make_mut(enum_type);
     enum_type.name = Some(new_enum_name);
     Ok(())
 }
-fn tweak_field(block: &mut RegisterBlock, reg_name: &str, field_name: &str, tweak: impl FnOnce(&mut ureg_schema::RegisterField)) -> anyhow::Result<()> {
+fn tweak_field(
+    block: &mut RegisterBlock,
+    reg_name: &str,
+    field_name: &str,
+    tweak: impl FnOnce(&mut ureg_schema::RegisterField),
+) -> anyhow::Result<()> {
     // TODO Upstream this helper into ureg_schema.
     let Some(reg) = block.registers.iter_mut().find(|reg| reg.name == reg_name) else {
         return Err(anyhow!("Unknown register {reg_name:?}"));
     };
     let reg = Rc::make_mut(reg);
     let reg_ty = Rc::make_mut(&mut reg.ty);
-    let Some(field) = reg_ty.fields.iter_mut().find(|field| field.name == field_name) else {
-        return Err(anyhow!("Unknown field {field_name:?} in register {reg_name:?}"));
+    let Some(field) = reg_ty
+        .fields
+        .iter_mut()
+        .find(|field| field.name == field_name)
+    else {
+        return Err(anyhow!(
+            "Unknown field {field_name:?} in register {reg_name:?}"
+        ));
     };
     tweak(field);
     Ok(())
@@ -460,7 +543,7 @@ fn should_skip_block(block: &mut RegisterBlock) -> bool {
     match block.name.as_str() {
         // The duplicate field names in these redacted registers wreak havok with
         // ureg type-naming heuristics. Skip, since we should never need these.
-        "flash_ctrl_prim" =>  true,
+        "flash_ctrl_prim" => true,
         _ => false,
     }
 }
@@ -470,12 +553,42 @@ fn tweak(block: &mut RegisterBlock) -> anyhow::Result<()> {
         "flash_ctrl_core" => {
             // These enums have conflicting names.
             set_enum_name(block, "REGION_CFG_REGWEN", "REGION", "CfgRegionWen".into())?;
-            set_enum_name(block, "BANK0_INFO0_REGWEN", "REGION", "InfoRegionWen".into())?;
-            set_enum_name(block, "BANK0_INFO1_REGWEN", "REGION", "InfoRegionWen".into())?;
-            set_enum_name(block, "BANK0_INFO2_REGWEN", "REGION", "InfoRegionWen".into())?;
-            set_enum_name(block, "BANK1_INFO0_REGWEN", "REGION", "InfoRegionWen".into())?;
-            set_enum_name(block, "BANK1_INFO1_REGWEN", "REGION", "InfoRegionWen".into())?;
-            set_enum_name(block, "BANK1_INFO2_REGWEN", "REGION", "InfoRegionWen".into())?;
+            set_enum_name(
+                block,
+                "BANK0_INFO0_REGWEN",
+                "REGION",
+                "InfoRegionWen".into(),
+            )?;
+            set_enum_name(
+                block,
+                "BANK0_INFO1_REGWEN",
+                "REGION",
+                "InfoRegionWen".into(),
+            )?;
+            set_enum_name(
+                block,
+                "BANK0_INFO2_REGWEN",
+                "REGION",
+                "InfoRegionWen".into(),
+            )?;
+            set_enum_name(
+                block,
+                "BANK1_INFO0_REGWEN",
+                "REGION",
+                "InfoRegionWen".into(),
+            )?;
+            set_enum_name(
+                block,
+                "BANK1_INFO1_REGWEN",
+                "REGION",
+                "InfoRegionWen".into(),
+            )?;
+            set_enum_name(
+                block,
+                "BANK1_INFO2_REGWEN",
+                "REGION",
+                "InfoRegionWen".into(),
+            )?;
 
             // multi-bit w1c
             tweak_field(block, "DIS", "VAL", |field| field.ty = FieldType::RW)?;
@@ -490,29 +603,37 @@ fn tweak(block: &mut RegisterBlock) -> anyhow::Result<()> {
         }
         "csrng" => {
             // multi-bit w1c
-            tweak_field(block, "HW_EXC_STS", "HW_EXC_STS", |field| field.ty = FieldType::RW)?;
+            tweak_field(block, "HW_EXC_STS", "HW_EXC_STS", |field| {
+                field.ty = FieldType::RW
+            })?;
         }
         "keymgr" => {
             // ureg doesn't support w1c for fields larger than a single bit.
             // Users should follow the instructions manually.
-            tweak_field(block, "OP_STATUS", "STATUS", |field| field.ty = FieldType::RW)?;
+            tweak_field(block, "OP_STATUS", "STATUS", |field| {
+                field.ty = FieldType::RW
+            })?;
         }
         "rv_core_ibex" => {
             // multi-bit w1c
-            tweak_field(block, "SW_FATAL_ERR", "VAL", |field| field.ty = FieldType::RW)?;
+            tweak_field(block, "SW_FATAL_ERR", "VAL", |field| {
+                field.ty = FieldType::RW
+            })?;
         }
         "sram_ctrl_regs" => {
             // multi-bit w1c
-            tweak_field(block, "SCR_KEY_ROTATED", "SUCCESS", |field| field.ty = FieldType::RW)?;
+            tweak_field(block, "SCR_KEY_ROTATED", "SUCCESS", |field| {
+                field.ty = FieldType::RW
+            })?;
         }
-        _ => {},
+        _ => {}
     }
     Ok(())
-
 }
 
 fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> anyhow::Result<()> {
-    let top_hjson_path = opentitan_repo_path.join(format!("hw/{top_name}/data/autogen/{top_name}.gen.hjson"));
+    let top_hjson_path =
+        opentitan_repo_path.join(format!("hw/{top_name}/data/autogen/{top_name}.gen.hjson"));
     let hjson = std::fs::read_to_string(&top_hjson_path)?;
     let top: Top = serde_hjson::from_str(&hjson)?;
     let mut modules_by_type: BTreeMap<&str, Vec<&Module>> = BTreeMap::new();
@@ -520,36 +641,46 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> a
         modules_by_type.entry(&module.ty).or_default().push(module);
     }
 
-    let mut build_contents  = Vec::<u8>::new();
+    let mut build_contents = Vec::<u8>::new();
     use std::io::Write;
-    writeln!(&mut build_contents, "load(\"@rules_rust//rust:defs.bzl\", \"rust_library\")").unwrap();
+    writeln!(
+        &mut build_contents,
+        "load(\"@rules_rust//rust:defs.bzl\", \"rust_library\")"
+    )
+    .unwrap();
     writeln!(&mut build_contents).unwrap();
 
     for (module_type, modules) in modules_by_type {
         let ip_json_path = find_ip_json(opentitan_repo_path, top_name, module_type)?;
         let ctx = || format!("While collecting registers from {:?}", ip_json_path);
-        let bazel_result = Command::new("bazel").current_dir(opentitan_repo_path)
+        let bazel_result = Command::new("bazel")
+            .current_dir(opentitan_repo_path)
             .arg("run")
             .arg("util:regtool")
             .arg("--")
             .arg("-j")
             .arg(&ip_json_path)
-            .output().with_context(ctx)?;
+            .output()
+            .with_context(ctx)?;
         if !bazel_result.status.success() {
-            return Err(anyhow!("Error running regtool: {} {}", String::from_utf8_lossy(&bazel_result.stdout), String::from_utf8_lossy(&bazel_result.stderr)));
+            return Err(anyhow!(
+                "Error running regtool: {} {}",
+                String::from_utf8_lossy(&bazel_result.stdout),
+                String::from_utf8_lossy(&bazel_result.stderr)
+            ));
         }
         let hjson = std::str::from_utf8(&bazel_result.stdout).with_context(ctx)?;
         let ip: ip::Ip = serde_json::from_str(&hjson)?;
 
         for (bank_name, regs) in ip.registers.banks() {
-            let block_name =  if ip.registers.num_banks() == 1 {
+            let block_name = if ip.registers.num_banks() == 1 {
                 module_type.to_string()
             } else {
                 format!("{module_type}_{bank_name}")
             };
             let mut block = ip_json_to_ureg_block(&block_name, &regs).with_context(ctx)?;
             for module in &modules {
-                block.instances.push(ureg_schema::RegisterBlockInstance { 
+                block.instances.push(ureg_schema::RegisterBlockInstance {
                     name: module.name.clone(),
                     address: module.reg_addr(),
                 });
@@ -560,18 +691,29 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> a
             tweak(&mut block)?;
             //fs_write(&out_dir.join(format!("{block_name}.debug.txt")), format!("{block:#x?}").as_bytes())?;
             let validated_block = block.validate_and_dedup()?;
-            let code = ureg_codegen::generate_code(&validated_block, ureg_codegen::Options { 
-                module: quote!{},
-                extern_types: Default::default(),
-            });
+            let code = ureg_codegen::generate_code(
+                &validated_block,
+                ureg_codegen::Options {
+                    module: quote! {},
+                    extern_types: Default::default(),
+                },
+            );
             let rs_file = &out_dir.join(format!("{block_name}.rs"));
             fs_write(rs_file, rustfmt(&code.to_string())?.as_bytes())?;
 
             writeln!(&mut build_contents, "rust_library(").unwrap();
             writeln!(&mut build_contents, "    name = {block_name:?},").unwrap();
             writeln!(&mut build_contents, "    srcs = [\"{block_name}.rs\"],").unwrap();
-            writeln!(&mut build_contents, "    visibility = [\"//visibility:public\"],").unwrap();
-            writeln!(&mut build_contents, "    deps = [\"@crates_mutask_opentitan//:ureg\"],").unwrap();
+            writeln!(
+                &mut build_contents,
+                "    visibility = [\"//visibility:public\"],"
+            )
+            .unwrap();
+            writeln!(
+                &mut build_contents,
+                "    deps = [\"@crates_mutask_opentitan//:ureg\"],"
+            )
+            .unwrap();
             writeln!(&mut build_contents, ")").unwrap();
             writeln!(&mut build_contents).unwrap();
         }
@@ -589,7 +731,7 @@ fn main() {
         unknown => panic!("Unrecognized action {unknown:?}"),
     };
     match result {
-        Ok(()) => {},
+        Ok(()) => {}
         Err(e) => eprintln!("{e:#}"),
     }
 }
