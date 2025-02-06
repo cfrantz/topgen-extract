@@ -725,7 +725,7 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> a
             .unwrap();
             writeln!(
                 &mut build_contents,
-                "    deps = [\"@crates_mutask_opentitan//:ureg\"],"
+                "    deps = [\"@ureg//:ureg\"],"
             )
             .unwrap();
             writeln!(&mut build_contents, ")").unwrap();
