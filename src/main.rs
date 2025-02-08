@@ -348,6 +348,7 @@ fn ip_json_to_ureg_block(
                             for f in &fields {
                                 ty.fields.push(ureg_schema::RegisterField {
                                     name: format!("{}{}", f.name, i * reg_width_bits + j),
+                                    position: u8::try_from(j * item_width + u64::from(f.position)).unwrap(),
                                     ..f.clone()
                                 })
                             }
