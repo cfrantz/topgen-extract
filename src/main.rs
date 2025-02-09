@@ -348,7 +348,8 @@ fn ip_json_to_ureg_block(
                             for f in &fields {
                                 ty.fields.push(ureg_schema::RegisterField {
                                     name: format!("{}{}", f.name, i * reg_width_bits + j),
-                                    position: u8::try_from(j * item_width + u64::from(f.position)).unwrap(),
+                                    position: u8::try_from(j * item_width + u64::from(f.position))
+                                        .unwrap(),
                                     ..f.clone()
                                 })
                             }
@@ -724,11 +725,7 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> a
                 "    visibility = [\"//visibility:public\"],"
             )
             .unwrap();
-            writeln!(
-                &mut build_contents,
-                "    deps = [\"@ureg//:ureg\"],"
-            )
-            .unwrap();
+            writeln!(&mut build_contents, "    deps = [\"@ureg//:ureg\"],").unwrap();
             writeln!(&mut build_contents, ")").unwrap();
             writeln!(&mut build_contents).unwrap();
         }
