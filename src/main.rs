@@ -66,6 +66,7 @@ impl Module {
 struct Interrupt {
     name: String,
     module_name: String,
+    width: u32,
 }
 
 #[derive(Deserialize, Debug)]
@@ -192,7 +193,40 @@ fn chip_to_bazel(hjson_path: &Path) -> anyhow::Result<()> {
             nodes.push(node);
         }
     }
-    for (index, interrupt) in top.interrupts.iter().enumerate() {
+    let mut interrupts: Vec<Interrupt> = top
+        .interrupts
+        .iter()
+        .map(|irq| {
+            (0..irq.width).map(|i| {
+                let irq_name = if irq.name == "gpio_gpio" {
+                    "gpio"
+                } else {
+                    &irq.name
+                };
+                Interrupt {
+                    name: format!(
+                        "{}{}",
+                        irq_name,
+                        if irq.width == 1 {
+                            "".to_string()
+                        } else {
+                            i.to_string()
+                        }
+                    ),
+                    width: 1,
+                    ..irq.clone()
+                }
+            })
+        })
+        .flatten()
+        .collect();
+    for interrupt in interrupts.iter_mut() {
+        if interrupt.name == "gpio_gpio" {
+            interrupt.name = "gpio".to_string();
+        }
+    }
+
+    for (index, interrupt) in interrupts.iter().enumerate() {
         node_interrupts
             .entry(interrupt.module_name.clone())
             .or_default()
@@ -232,7 +266,7 @@ fn chip_to_bazel(hjson_path: &Path) -> anyhow::Result<()> {
     }
     println!("    ],");
     println!("    irqs = [");
-    for interrupt in &top.interrupts {
+    for interrupt in &interrupts {
         println!(
             "        {:?},",
             format!(":irq_{}", interrupt.name.replace(".", "_"))
