@@ -638,6 +638,12 @@ fn tweak(block: &mut RegisterBlock) -> anyhow::Result<()> {
             // multi-bit w1c
             tweak_field(block, "DIS", "VAL", |field| field.ty = FieldType::RW)?;
         }
+        "hmac" => {
+            tweak_field(block, "CMD", "hash_continue", |field| field.ty = FieldType::WO)?;
+            tweak_field(block, "CMD", "hash_stop", |field| field.ty = FieldType::WO)?;
+            tweak_field(block, "CMD", "hash_process", |field| field.ty = FieldType::WO)?;
+            tweak_field(block, "CMD", "hash_continue", |field| field.ty = FieldType::WO)?;
+        }
         "lc_ctrl" => {
             // These enums have 4 billion possibilities, which ureg doesn't support
             block.remove_enums(&[
