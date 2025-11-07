@@ -760,12 +760,13 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> a
             writeln!(&mut build_contents, "rust_library(").unwrap();
             writeln!(&mut build_contents, "    name = {block_name:?},").unwrap();
             writeln!(&mut build_contents, "    srcs = [\"{block_name}.rs\"],").unwrap();
+            writeln!(&mut build_contents, "    edition = \"2024\",").unwrap();
             writeln!(
                 &mut build_contents,
                 "    visibility = [\"//visibility:public\"],"
             )
             .unwrap();
-            writeln!(&mut build_contents, "    deps = [\"@ureg//:ureg\"],").unwrap();
+            writeln!(&mut build_contents, "    deps = [\"@ureg\"],").unwrap();
             writeln!(&mut build_contents, ")").unwrap();
             writeln!(&mut build_contents).unwrap();
         }
