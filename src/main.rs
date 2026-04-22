@@ -752,6 +752,7 @@ fn chip_to_ureg(opentitan_repo_path: &Path, top_name: &str, out_dir: &Path) -> a
                 ureg_codegen::Options {
                     module: quote! {},
                     extern_types: Default::default(),
+                    add_register_into_methods: true,
                 },
             );
             let rs_file = &out_dir.join(format!("{block_name}.rs"));
